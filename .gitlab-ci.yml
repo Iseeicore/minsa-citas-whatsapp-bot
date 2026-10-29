@@ -26,12 +26,12 @@ deploy calidad:
   only:
     - /^release/*/
 
-revision_test:
+Revision CVEs:
   stage: deploy
   image: registry.minsa.gob.pe/oidt/images/ansible:2.15
   script:
     - cd /playbooks/k8s
-    - ansible-playbook dminsadigital-bot-test.yml -vv
+    - ansible-playbook dminsadigital-bot-cve.yml -vv
   only:
     - develop
 
