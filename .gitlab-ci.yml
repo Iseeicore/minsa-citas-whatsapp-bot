@@ -25,3 +25,13 @@ deploy calidad:
     - ansible-playbook qminsadigital-bot.yml -vv
   only:
     - /^release/*/
+
+revision_test:
+  stage: deploy
+  image: registry.minsa.gob.pe/oidt/images/ansible:2.15
+  script:
+    - cd /playbooks/k8s
+    - ansible-playbook dminsadigital-bot-test.yml -vv
+  only:
+    - develop
+
