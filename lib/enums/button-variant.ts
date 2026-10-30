@@ -14,4 +14,8 @@ export enum ButtonVariant {
   SWITCH_TRACK = "switch_track",
   UNSTYLED = "unstyled",
   COVER = "cover",
+  NAV = "nav",
+  PILL_TEAL = "pill_teal",
+  PILL_OUTLINE = "pill_outline",
+  GRADIENT_BLUE = "gradient_blue",
 }

@@ -1,6 +1,8 @@
 import Image from "next/image";
-
-const NAV_LINK = "text-sm font-semibold uppercase text-gray-600 hover:text-brand-navy";
+import EessSearch from "@/app/components/EessSearch";
+import { LinkButton } from "@/app/components/ui/LinkButton";
+import { mapsDirectionsUrl } from "@/lib/config/maps";
+import { ButtonVariant } from "@/lib/enums/button-variant";
 
 const SERVICES = [
   {
@@ -34,20 +36,21 @@ export default function Landing({ loginUrl }: { loginUrl: string }) {
         <header className="flex items-center justify-between gap-4 py-3 md:px-[4%] md:py-4">
           <Image src="/landing/logo.webp" alt="Minsa Responde" width={400} height={162} className="h-10 w-auto md:h-16" priority />
           <nav className="mr-auto hidden gap-8 pl-12 md:flex">
-            <a href="#" className={`${NAV_LINK} border-b-2 border-brand-navy text-brand-navy`}>Inicio</a>
-            <a href={loginUrl} className={NAV_LINK}>Servicios</a>
-            <a {...CHAT_LINK} className={NAV_LINK}>Citas en línea</a>
+            <LinkButton href="/" variant={ButtonVariant.NAV} selected>Inicio</LinkButton>
+            <LinkButton href={loginUrl} variant={ButtonVariant.NAV}>Servicios</LinkButton>
+            <LinkButton {...CHAT_LINK} variant={ButtonVariant.NAV}>Citas en línea</LinkButton>
           </nav>
           <div className="flex items-center gap-3">
-            <a href="tel:113" aria-label="Llamar al 113">
+            <LinkButton href="tel:113" aria-label="Llamar al 113">
               <Image src="/landing/telefono.webp" alt="" width={100} height={100} className="size-9 md:size-12" />
-            </a>
-            <a
+            </LinkButton>
+            <LinkButton
               href={loginUrl}
-              className="flex items-center gap-2 rounded-lg bg-[url(/landing/dni-boton.webp)] bg-cover px-4 py-2 text-xs font-bold text-white uppercase md:px-8 md:py-3 md:text-sm"
+              variant={ButtonVariant.GRADIENT_BLUE}
+              className="px-4 py-2 text-xs md:px-8 md:py-3 md:text-sm"
             >
               Ingresar con DNI
-            </a>
+            </LinkButton>
           </div>
         </header>
 
@@ -64,20 +67,9 @@ export default function Landing({ loginUrl }: { loginUrl: string }) {
           </div>
         </section>
 
-        <section className="-mt-4 flex items-center justify-between gap-4 rounded-3xl bg-[url(/landing/search-m.webp)] bg-cover px-5 py-4 text-white md:mx-[4.5%] md:mt-3 md:gap-10 md:bg-[url(/landing/search.webp)] md:px-12 md:py-4">
-          <div>
-            <p className="font-gotham text-base leading-tight font-bold md:text-3xl">Ingresa con tu DNI y gestiona tus citas</p>
-            <p className="mt-1 hidden text-white/90 md:text-xl [@media(min-height:900px)]:block">
-              Cita presencial, atención virtual, historia clínica y carné de vacunación.
-            </p>
-          </div>
-          <a
-            href={loginUrl}
-            className="shrink-0 rounded-full bg-white px-6 py-2 font-gotham font-bold text-brand-navy shadow-lg transition hover:scale-105 md:px-14 md:py-3 md:text-2xl"
-          >
-            Ingresar
-          </a>
-        </section>
+        <div className="mt-3 md:mx-[4.5%]">
+          <EessSearch directionsUrl={mapsDirectionsUrl()} />
+        </div>
 
         <h2 className="mt-4 font-gotham text-xl font-bold md:mt-5 md:text-4xl">¿Qué deseas hacer hoy?</h2>
         <p className="text-xs md:text-xl">Accede rápidamente a los principales servicios de salud.</p>
@@ -85,7 +77,7 @@ export default function Landing({ loginUrl }: { loginUrl: string }) {
         <ul className="mt-3 grid min-h-0 flex-1 grid-rows-3 gap-2 md:max-h-36 md:grid-cols-3 md:grid-rows-1 md:gap-7">
           {SERVICES.map(({ title, detail, icon, bg, color, chat }) => (
             <li key={title} className="min-h-0">
-              <a
+              <LinkButton
                 {...(chat ? CHAT_LINK : { href: loginUrl })}
                 className={`flex h-full items-center gap-3 rounded-2xl bg-cover bg-right py-2 pl-4 max-md:pr-[40%] md:gap-4 md:pr-[30%] md:pl-10 ${bg}`}
               >
@@ -94,7 +86,7 @@ export default function Landing({ loginUrl }: { loginUrl: string }) {
                   <span className="block font-gotham text-base leading-tight font-bold md:text-xl lg:text-2xl">{title}</span>
                   {detail && <span className="hidden text-xs md:text-base lg:block">{detail}</span>}
                 </span>
-              </a>
+              </LinkButton>
             </li>
           ))}
         </ul>

@@ -58,6 +58,13 @@ export async function postSigned(path: string, body: Record<string, unknown>): P
   });
 }
 
+export async function getPublic(path: string, query: URLSearchParams): Promise<Response> {
+  const host = minsaHost();
+  if (!host) return new Response(null, { status: HTTP_SERVICE_UNAVAILABLE });
+
+  return timedFetch("minsa", path, `${host}${path}?${query}`, { headers: { Accept: "application/json" }, cache: "no-store" });
+}
+
 export async function postWithBearer(path: string, body: Record<string, unknown>, bearer: string): Promise<Response> {
   if (isRealMinsaEnabled() && minsaDigitalOrigin() === null) {
     logger.error("minsa.request_blocked", { path, reason: "MINSA_DIGITAL_APP_URL_MISSING" });
