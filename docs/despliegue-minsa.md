@@ -65,6 +65,7 @@ MINSA_DIGITAL_APP_URL=https://dminsadigital.minsa.gob.pe
 | `DATABASE_ENABLED` | Activa la base. El compose la toma como `false` si no está definida | Las incidencias **no se pueden guardar** |
 | `DATABASE_URL` | Conexión a PostgreSQL. Con la base activa, el contenedor aplica las migraciones pendientes al arrancar | El contenedor **se detiene** con un error |
 | `MINSA_DIGITAL_APP_URL` | Origen de MINSA Digital para armar `Origin` y `Referer` y los enlaces de los avisos | Con `SANDBOX_USE_REAL_MINSA=true`, las llamadas autenticadas a MINSA responden 503 y `/api/health` marca `degraded` |
+| `MAPS_DIRECTIONS_URL` | URL base de Google Maps para el botón «Cómo llegar» de la landing (opcional) | Usa `https://www.google.com/maps/dir/` |
 
 ### 3.3 Nuevas y opcionales
 

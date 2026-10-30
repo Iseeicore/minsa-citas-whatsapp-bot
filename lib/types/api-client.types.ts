@@ -12,6 +12,8 @@ export type ApiState<T> =
 export type ApiResult<T> = Extract<ApiState<T>, { status: ApiRequestStatus.DATA | ApiRequestStatus.ERROR }>;
 
 export type ApiClient<T> = {
-  get: (path: string) => Promise<ApiResult<T>>;
+  get: (path: string, init?: Pick<RequestInit, "signal">) => Promise<ApiResult<T>>;
   post: (path: string, body?: unknown) => Promise<ApiResult<T>>;
 };
+
+export type Paged<T> = { items: T[]; page: number; totalPages: number };

@@ -25,12 +25,12 @@ export function createApiClient<T>(errorText: string, onState: (state: ApiState<
   async function request(path: string, init?: RequestInit): Promise<ApiResult<T>> {
     onState({ status: ApiRequestStatus.LOADING });
     const result = await fetchApiResult<T>(path, errorText, init);
-    onState(result);
+    if (!init?.signal?.aborted) onState(result);
     return result;
   }
 
   return {
-    get: (path) => request(path),
+    get: (path, init) => request(path, init),
     post: (path, body) =>
       request(path, body === undefined ? { method: "POST" } : { method: "POST", headers: JSON_HEADERS, body: JSON.stringify(body) }),
   };
