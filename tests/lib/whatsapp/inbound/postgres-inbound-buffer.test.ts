@@ -4,12 +4,15 @@ import { TipoMensajeId } from "@/lib/enums/tipo-mensaje-id";
 const db = vi.hoisted(() => ({
   queryRaw: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => []),
   executeRaw: vi.fn<(...args: unknown[]) => Promise<unknown>>(async () => 0),
+  updateMany: vi.fn<(args: unknown) => Promise<{ count: number }>>(async () => ({ count: 0 })),
+  findFirst: vi.fn<(args: unknown) => Promise<unknown>>(async () => null),
 }));
 
 vi.mock("@/lib/db/prisma", () => ({
   prisma: {
     $queryRaw: db.queryRaw,
     $executeRaw: db.executeRaw,
+    mensaje: { updateMany: db.updateMany, findFirst: db.findFirst },
     $transaction: async (operations: Array<Promise<unknown>>) => Promise.all(operations),
   },
 }));
@@ -36,8 +39,8 @@ describe("createPostgresInboundBuffer", () => {
 
     await expect(createPostgresInboundBuffer().summarize("u1")).resolves.toEqual({
       count: 0,
-      newestWaMessageId: null,
-      oldestArrivedAt: null,
+      newestWaMessageId: undefined,
+      oldestArrivedAt: undefined,
     });
   });
 
@@ -47,6 +50,7 @@ describe("createPostgresInboundBuffer", () => {
         usuario_id: "u1",
         wa_message_id: "m2",
         contenido: "b",
+        media_id: null,
         tipo_mensaje_id: 1,
         fecha_hora: new Date(2000),
         fecha_creacion: new Date(10),
@@ -55,6 +59,7 @@ describe("createPostgresInboundBuffer", () => {
         usuario_id: "u1",
         wa_message_id: "m1",
         contenido: "a",
+        media_id: null,
         tipo_mensaje_id: 1,
         fecha_hora: new Date(1000),
         fecha_creacion: new Date(20),
@@ -68,6 +73,7 @@ describe("createPostgresInboundBuffer", () => {
       usuarioId: "u1",
       waMessageId: "m1",
       contenido: "a",
+      mediaId: null,
       tipoMensajeId: TipoMensajeId.TEXTO,
       fechaHora: new Date(1000),
       arrivedAt: new Date(20),
@@ -77,14 +83,49 @@ describe("createPostgresInboundBuffer", () => {
     expect(sql).toMatch(/RETURNING/);
   });
 
-  it("marks a single message as processed on discard", async () => {
+  it("claims the pending images together with the texts and returns their media id", async () => {
+    db.queryRaw.mockResolvedValueOnce([
+      {
+        usuario_id: "u1",
+        wa_message_id: "m1",
+        contenido: null,
+        media_id: "media-1",
+        tipo_mensaje_id: TipoMensajeId.IMAGEN,
+        fecha_hora: new Date(1000),
+        fecha_creacion: new Date(10),
+      },
+    ]);
+
+    const rows = await createPostgresInboundBuffer().claim("u1", 10, "m9");
+
+    expect(rows).toEqual([
+      {
+        usuarioId: "u1",
+        waMessageId: "m1",
+        contenido: null,
+        mediaId: "media-1",
+        tipoMensajeId: TipoMensajeId.IMAGEN,
+        fechaHora: new Date(1000),
+        arrivedAt: new Date(10),
+      },
+    ]);
+    const [strings, ...values] = db.queryRaw.mock.calls[0] as [TemplateStringsArray, ...unknown[]];
+    expect(strings.join("?")).toMatch(/tipo_mensaje_id IN \(\?, \?\) OR wa_message_id = \?/);
+    expect(strings.join("?")).toMatch(/RETURNING .*media_id/);
+    expect(values).toEqual(expect.arrayContaining([TipoMensajeId.TEXTO, TipoMensajeId.IMAGEN, "m9"]));
+  });
+
+  it("marks a single pending message as processed on discard", async () => {
     await createPostgresInboundBuffer().discard("m1");
 
-    expect(sqlOf(db.executeRaw.mock.calls.at(-1) ?? [])).toMatch(/procesado_en/);
+    expect(db.updateMany).toHaveBeenCalledWith({
+      where: { waMessageId: "m1", procesadoEn: null },
+      data: { procesadoEn: expect.any(Date) },
+    });
   });
 
   it("reports whether an identical text was already processed after a given moment", async () => {
-    db.queryRaw.mockResolvedValueOnce([{ existe: 1 }]).mockResolvedValueOnce([]);
+    db.findFirst.mockResolvedValueOnce({ id: "x" }).mockResolvedValueOnce(null);
     const buffer = createPostgresInboundBuffer();
 
     await expect(buffer.wasRepeated("u1", "m2", "123456", new Date())).resolves.toBe(true);
@@ -92,7 +133,7 @@ describe("createPostgresInboundBuffer", () => {
   });
 
   it("expires every pending inbound message older than a moment and returns how many", async () => {
-    db.queryRaw.mockResolvedValueOnce([{ count: 3 }]);
+    db.updateMany.mockResolvedValueOnce({ count: 3 });
 
     await expect(createPostgresInboundBuffer().expireStale(new Date())).resolves.toBe(3);
   });

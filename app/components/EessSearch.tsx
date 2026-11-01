@@ -24,7 +24,7 @@ export default function EessSearch({ directionsUrl }: { directionsUrl: string })
         minChars={EESS_SEARCH_MIN_CHARS}
         emptyText="No encontramos establecimientos con ese nombre."
         errorText="No pudimos consultar los establecimientos. Intenta de nuevo."
-        className="rounded-3xl bg-[url(/landing/search-m.webp)] bg-cover px-4 py-3 text-white md:gap-6 md:bg-[url(/landing/search.webp)] md:px-8 md:py-4"
+        className="rounded-3xl bg-landing-search-mobile bg-cover px-4 py-3 text-white md:gap-6 md:bg-landing-search md:px-8 md:py-4"
         icon={<Image src="/landing/ubicacion.webp" alt="" width={200} height={204} className="size-12 shrink-0 md:size-20" />}
         itemKey={(eess) => eess.codigo}
         itemTitle={(eess) => eess.nombre}

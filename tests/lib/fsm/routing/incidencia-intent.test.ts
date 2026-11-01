@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { LLM_FAKE, llmAvailable } from "@/tests/support/llm-lookup";
 import { handle } from "@/lib/fsm/core/handlers";
 import { isQueryEffect } from "@/lib/fsm/core/handlers-shared";
 import type { HandlerResult, InboundEvent, QueryResultEvent, SendEffect, Session } from "@/lib/fsm/core/types";
@@ -6,17 +7,19 @@ import type { LlmClient } from "@/lib/fsm/parsing/ai/llm";
 import { analyzeMainMenuIntent, MAIN_MENU_INTENT_RESPONSE_SCHEMA } from "@/lib/fsm/parsing/ai/main-menu-intent";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
+import { answerConsent } from "@/tests/support/incidencia-consent";
 
 const FROM = "sandbox-intencion";
-const text = (value: string): InboundEvent => ({ from: FROM, type: "text", text: value });
+const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
 const menu = (slots: Session["slots"] = {}): Session => ({ state: "main_menu", slots, counters: {} });
 const queries = (result: HandlerResult) => result.effects.filter(isQueryEffect);
 const sent = (result: HandlerResult): SendEffect[] => result.effects.filter((effect): effect is SendEffect => !isQueryEffect(effect));
 
-const modelSays = (json: unknown): LlmClient => ({
-  provider: "gemini",
-  generateJson: async () => ({ ok: true, json }),
-});
+const modelSays = (json: unknown) =>
+  llmAvailable({
+    provider: "gemini",
+    generateJson: async () => ({ ok: true, json }),
+  } satisfies LlmClient);
 
 const STORY = "El doctor me trató mal y además me cobraron sin recibo en la ventanilla";
 
@@ -53,20 +56,21 @@ describe("without the AI, the words of an incidencia are read inside a longer se
     "el encargado quiso un soborno para darme la medicina",
     "quiero hacer una denuncia anticorrupción",
   ])("%j is an incidencia", async (message) => {
-    await expect(analyzeMainMenuIntent(message, null)).resolves.toEqual({ intent: "incidencia" });
+    await expect(analyzeMainMenuIntent(message, LLM_FAKE)).resolves.toEqual({ intent: "incidencia" });
   });
 
   it("a cita request is still a cita", async () => {
-    await expect(analyzeMainMenuIntent("quiero una cita de odontología", null)).resolves.toMatchObject({ intent: "cita" });
+    await expect(analyzeMainMenuIntent("quiero una cita de odontología", LLM_FAKE)).resolves.toMatchObject({ intent: "cita" });
   });
 
   it("a message with no words of either is unclear", async () => {
-    await expect(analyzeMainMenuIntent("hola que tal", null)).resolves.toEqual({ intent: "unclear" });
+    await expect(analyzeMainMenuIntent("hola que tal", LLM_FAKE)).resolves.toEqual({ intent: "unclear" });
   });
 });
 
 describe("what the menu does with that answer", () => {
   const answer = (result: unknown): QueryResultEvent => ({
+    channel: "whatsapp",
     from: FROM,
     type: InternalEventType.QUERY_RESULT,
     queryKind: "analyze_main_menu_intent",
@@ -81,30 +85,25 @@ describe("what the menu does with that answer", () => {
     expect(result.session.slots[SlotKey.INCIDENCIA_BORRADOR]).toBe(STORY);
   });
 
-  it("when the AI says incidencia, it asks where it happened and keeps the words as the draft", () => {
+  it("when the AI says incidencia, it checks the consent, asks where it happened and keeps the words as the draft", () => {
     const asked = handle(menu(), text(STORY));
-    const result = handle(asked.session, answer({ intent: "incidencia" }));
+    const begun = handle(asked.session, answer({ intent: "incidencia" }));
+    expect(begun.session.state).toBe("incidencia_consent_check_pending");
+    expect(queries(begun).map((effect) => effect.kind)).toEqual(["verificar_consentimiento"]);
 
+    const result = answerConsent(begun, { from: FROM });
     expect(result.session.state).toBe("incidencia_awaiting_ubicacion");
     expect(result.session.slots[SlotKey.INCIDENCIA_BORRADOR]).toBe(STORY);
     expect(result.session.slots[SlotKey.INCIDENCIA_ORIGEN]).toBe("ia");
-    expect((sent(result)[1] as { text: string }).text).toContain("¿En qué establecimiento de salud ocurrió?");
+    expect((sent(result)[0] as { text: string }).text).toContain("¿en qué establecimiento de salud ocurrió?");
   });
 
   it("the draft is offered to use or to add to once the person has said who they are", () => {
     const asked = handle(menu(), text(STORY));
-    const located = handle(asked.session, answer({ intent: "incidencia" }));
+    const located = answerConsent(handle(asked.session, answer({ intent: "incidencia" })), { from: FROM });
     const identity = { ...located.session, state: "incidencia_identity_choice" as const };
 
-    const consentChecked = handle(identity, { from: FROM, type: "button", listId: "incidencia_anonimo" });
-    expect(consentChecked.session.state).toBe("incidencia_consent_check_pending");
-
-    const result = handle(consentChecked.session, {
-      from: FROM,
-      type: InternalEventType.QUERY_RESULT,
-      queryKind: "verificar_consentimiento",
-      result: { aceptado: true },
-    });
+    const result = handle(identity, { channel: "whatsapp", from: FROM, type: "button", listId: "incidencia_anonimo" });
     expect(result.session.state).toBe("incidencia_confirm_borrador");
     expect((sent(result)[0] as { text: string }).text).toContain(STORY);
   });
@@ -120,7 +119,7 @@ describe("what the menu does with that answer", () => {
   it("explicit words still skip the AI, as before", () => {
     const result = handle(menu(), text("quiero hacer un reclamo"));
 
-    expect(queries(result)).toHaveLength(0);
-    expect(result.session.state).toBe("incidencia_awaiting_ubicacion");
+    expect(queries(result).map((effect) => effect.kind)).toEqual(["verificar_consentimiento"]);
+    expect(result.session.state).toBe("incidencia_consent_check_pending");
   });
 });

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { SendOutcomeKind } from "@/lib/enums/send-outcome-kind";
 import type { SendEffect, Session } from "@/lib/fsm/core/types";
 
 const store = vi.hoisted(() => ({ sessions: new Map<string, Session>() }));
@@ -13,13 +14,14 @@ vi.mock("@/lib/fsm/session/session-store", () => ({
 import { runTurnUnlocked, type TurnHooks } from "@/lib/fsm/core/executor";
 
 const FROM = "51999000222";
-const text = (value: string) => ({ from: FROM, type: "text" as const, text: value });
+const text = (value: string) => ({ from: FROM, type: "text" as const, text: value, channel: "whatsapp" as const });
 
 function recordingHooks() {
   const calls: Array<{ kind: "send"; effect: SendEffect } | { kind: "wait" }> = [];
   const hooks: TurnHooks = {
     onSend: async (effect) => {
       calls.push({ kind: "send", effect });
+      return { kind: SendOutcomeKind.SENT_NO_ID };
     },
     onWaitingForQuery: async () => {
       calls.push({ kind: "wait" });

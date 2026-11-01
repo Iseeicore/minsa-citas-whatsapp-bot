@@ -8,7 +8,7 @@ import { SlotKey } from "@/lib/enums/slot-key";
 import { OOS_MESSAGES } from "@/lib/constants/textos/fuera-de-alcance";
 
 const FROM = "sandbox-oos";
-const text = (value: string): InboundEvent => ({ from: FROM, type: "text", text: value });
+const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
 const menu = (slots: Session["slots"] = {}): Session => ({ state: "main_menu", slots, counters: {} });
 const at = (state: Session["state"], slots: Session["slots"] = {}): Session => ({ state, slots, counters: {} });
 
@@ -73,7 +73,7 @@ describe("the order: emergency, then the lexical guard, then the rest", () => {
   });
 
   it("a real complaint request still opens the complaint flow", () => {
-    expect(handle(menu(), text("quiero hacer un reclamo")).session.state).toBe("incidencia_awaiting_ubicacion");
+    expect(handle(menu(), text("quiero hacer un reclamo")).session.state).toBe("incidencia_consent_check_pending");
   });
 });
 
@@ -138,7 +138,7 @@ describe("the words the messages ask the citizen to type", () => {
   });
 
   it("«RECLAMO» still opens the complaint flow", () => {
-    expect(handle(menu(), text("RECLAMO")).session.state).toBe("incidencia_awaiting_ubicacion");
+    expect(handle(menu(), text("RECLAMO")).session.state).toBe("incidencia_consent_check_pending");
   });
 
   it("the whole conversation: an out-of-scope question, then CITAS", () => {

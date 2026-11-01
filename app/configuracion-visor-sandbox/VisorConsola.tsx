@@ -12,11 +12,12 @@ import { EmptyState } from "@/app/components/ui/EmptyState";
 import { ButtonVariant } from "@/lib/enums/button-variant";
 import { ButtonWidth } from "@/lib/enums/button-width";
 import { cn } from "@/lib/utils/cn";
-import { type SandboxMode as Mode, initialModeFromQuery } from "@/lib/utils/sandbox-mode";
+import { initialModeFromQuery } from "@/lib/utils/sandbox-mode";
+import { SandboxMode } from "@/lib/enums/sandbox-mode";
 
-export default function Home() {
+export default function Home({ imageMaxBytes }: { imageMaxBytes: number }) {
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
-  const [mode, setMode] = useState<Mode>(initialModeFromQuery);
+  const [mode, setMode] = useState<SandboxMode>(initialModeFromQuery);
   const [mobileShowingDetail, setMobileShowingDetail] = useState(false);
 
   return (
@@ -33,7 +34,7 @@ export default function Home() {
         </aside>
 
         <main className="h-full overflow-hidden">
-          {mode === "real" ? <ConversationPane conversation={selectedConversation} /> : <Sandbox />}
+          {mode === SandboxMode.REAL ? <ConversationPane conversation={selectedConversation} /> : <Sandbox imageMaxBytes={imageMaxBytes} />}
         </main>
       </div>
 
@@ -44,7 +45,7 @@ export default function Home() {
               <ModeToggle mode={mode} onChange={setMode} />
             </div>
             <div className="flex-1 overflow-hidden bg-white">
-              {mode === "real" ? (
+              {mode === SandboxMode.REAL ? (
                 <ConversationList
                   selectedId={selectedConversation?.id ?? null}
                   onSelect={(conversation) => {
@@ -59,10 +60,10 @@ export default function Home() {
           </>
         ) : (
           <div className="flex-1 overflow-hidden">
-            {mode === "real" ? (
+            {mode === SandboxMode.REAL ? (
               <ConversationPane conversation={selectedConversation} onBack={() => setMobileShowingDetail(false)} />
             ) : (
-              <Sandbox onBack={() => setMobileShowingDetail(false)} />
+              <Sandbox imageMaxBytes={imageMaxBytes} onBack={() => setMobileShowingDetail(false)} />
             )}
           </div>
         )}
@@ -93,14 +94,10 @@ function SandboxListRow({ onSelect }: { onSelect: () => void }) {
       <ul>
         <li>
           <Button variant={ButtonVariant.ROW} width={ButtonWidth.FULL} onClick={onSelect}>
-            <Avatar className="bg-gradient-to-r from-sb-header-from to-sb-header-to font-bold">MD</Avatar>
+            <Avatar className="bg-linear-to-r from-sb-header-from to-sb-header-to font-bold">MD</Avatar>
             <span className="min-w-0 flex-1">
-              <span className="block truncate text-sm font-medium text-gray-900">
-                Asistente MINSA Responde
-              </span>
-              <span className="block truncate text-xs text-gray-500">
-                Toca para iniciar una conversación de prueba
-              </span>
+              <span className="block truncate text-sm font-medium text-gray-900">Asistente MINSA Responde</span>
+              <span className="block truncate text-xs text-gray-500">Toca para iniciar una conversación de prueba</span>
             </span>
           </Button>
         </li>
@@ -109,8 +106,13 @@ function SandboxListRow({ onSelect }: { onSelect: () => void }) {
   );
 }
 
-function ModeToggle({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => void }) {
-  const isSandbox = mode === "sandbox";
+const MODE_OPTIONS = [
+  { value: SandboxMode.REAL, label: "Chat real", Icon: WhatsAppGlyph, activeClassName: "text-wa-header" },
+  { value: SandboxMode.SANDBOX, label: "Sandbox", Icon: SandboxGlyph, activeClassName: "text-sb-accent" },
+];
+
+function ModeToggle({ mode, onChange }: { mode: SandboxMode; onChange: (mode: SandboxMode) => void }) {
+  const isSandbox = mode === SandboxMode.SANDBOX;
 
   return (
     <div className="flex flex-col gap-2">
@@ -120,7 +122,7 @@ function ModeToggle({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => 
         width={ButtonWidth.FULL}
         role="switch"
         aria-checked={isSandbox}
-        onClick={() => onChange(isSandbox ? "real" : "sandbox")}
+        onClick={() => onChange(isSandbox ? SandboxMode.REAL : SandboxMode.SANDBOX)}
       >
         <span
           className={cn(
@@ -128,24 +130,18 @@ function ModeToggle({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => 
             isSandbox ? "translate-x-[calc(100%+4px)]" : "translate-x-0",
           )}
         />
-        <span
-          className={cn(
-            "relative z-10 flex w-1/2 items-center justify-center gap-1.5 text-xs font-medium",
-            isSandbox ? "text-gray-500" : "text-wa-header",
-          )}
-        >
-          <WhatsAppGlyph className="h-3.5 w-3.5" />
-          Chat real
-        </span>
-        <span
-          className={cn(
-            "relative z-10 flex w-1/2 items-center justify-center gap-1.5 text-xs font-medium",
-            isSandbox ? "text-sb-accent" : "text-gray-500",
-          )}
-        >
-          <SandboxGlyph className="h-3.5 w-3.5" />
-          Sandbox
-        </span>
+        {MODE_OPTIONS.map(({ value, label, Icon, activeClassName }) => (
+          <span
+            key={value}
+            className={cn(
+              "relative z-10 flex w-1/2 items-center justify-center gap-1.5 text-xs font-medium",
+              mode === value ? activeClassName : "text-gray-500",
+            )}
+          >
+            <Icon className="h-3.5 w-3.5" />
+            {label}
+          </span>
+        ))}
       </Button>
     </div>
   );

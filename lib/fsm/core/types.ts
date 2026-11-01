@@ -6,7 +6,8 @@ import { CounterKey } from "@/lib/enums/counter-key";
 import type { SessionState } from "@/lib/enums/session-state";
 import type { InternalEventType } from "@/lib/enums/internal-event-type";
 import type { MediaFailure } from "@/lib/enums/media-failure";
-import type { AppointmentMode } from "@/lib/enums/appointment-mode";
+import type { InboundMediaKind } from "@/lib/enums/inbound-media-kind";
+import type { SendOutcomeKind } from "@/lib/enums/send-outcome-kind";
 
 export type SlotValue = string | number | boolean | null;
 
@@ -34,7 +35,6 @@ export type SlotTypes = {
   [SlotKey.CITA_HORA_CHOICE_A]: string;
   [SlotKey.CITA_DNI_PENDING]: string;
   [SlotKey.DESCRIPCION_INCIDENCIA]: string;
-  [SlotKey.NOMBRE_COMPLETO]: string;
   [SlotKey.CITA_HORAS_DIA]: string;
   [SlotKey.CITA_DEMO_REFERENCIA_CODIGO]: string;
   [SlotKey.CITA_DEMO_HORA_ID]: string;
@@ -42,7 +42,6 @@ export type SlotTypes = {
   [SlotKey.CITA_HORA_CHOICE_B]: string;
   [SlotKey.MENU_CHOICE]: string;
   [SlotKey.POST_LOGIN_FLOW]: string;
-  [SlotKey.CITA_APPOINTMENT_MODE]: AppointmentMode;
   [SlotKey.DNI]: string;
   [SlotKey.CITA_TWOFA_ID]: string;
   [SlotKey.CITA_OFFERED]: string;
@@ -63,6 +62,7 @@ export type SlotTypes = {
   [SlotKey.INCIDENCIA_ORIGEN]: string;
   [SlotKey.INCIDENCIA_BORRADOR]: string;
   [SlotKey.INCIDENCIA_UBICACION_TEXTO]: string;
+  [SlotKey.INCIDENCIA_INICIO]: string;
   [SlotKey.INCIDENCIA_ESTABLECIMIENTO_ID]: number;
   [SlotKey.INCIDENCIA_ESTABLECIMIENTO_CODIGO]: string;
   [SlotKey.INCIDENCIA_ESTABLECIMIENTO_NOMBRE]: string;
@@ -70,12 +70,15 @@ export type SlotTypes = {
   [SlotKey.CONSULTA_CANAL]: string;
   [SlotKey.CONSULTA_CODIGO]: string;
   [SlotKey.CONSULTA_DNI]: string;
-  [SlotKey.CONSULTA_DNI_PENDING]: string;
-  [SlotKey.CONSULTA_TWOFA_ID]: string;
-  [SlotKey.CONSULTA_LISTANDO]: boolean;
-  [SlotKey.CONSULTA_LISTADO_DATA]: string;
+  [SlotKey.CONSULTA_ANONIMA]: boolean;
+  [SlotKey.CONSULTA_ESTABLECIMIENTO_ID]: number;
+  [SlotKey.CONSULTA_ESTABLECIMIENTO_PROPUESTO]: string;
+  [SlotKey.CONSULTA_USADAS_HOY]: number;
   [SlotKey.INTERACTIVE_MESSAGE_ID]: string;
   [SlotKey.INTERACTIVE_MESSAGE_CONSUMED]: boolean;
+  [SlotKey.TERMINOS_ACEPTADOS]: boolean;
+  [SlotKey.TERMINOS_RESUME]: string;
+  [SlotKey.TERMINOS_INTRO_TEXT]: string;
 };
 
 export type Slots = { [K in SlotKey]?: SlotTypes[K] };
@@ -94,6 +97,8 @@ export type Session = {
 
 export type InboundEventType = "text" | "button" | "list" | "image" | "document";
 
+export type InboundMedia = { kind: InboundMediaKind.DATA; dataUri: string } | { kind: InboundMediaKind.FAILURE; failure: MediaFailure };
+
 export type InboundEvent = {
   from: string;
   type: InboundEventType;
@@ -102,9 +107,10 @@ export type InboundEvent = {
   mediaId?: string;
   mediaDataUri?: string;
   mediaFailure?: MediaFailure;
+  media?: InboundMedia[];
   messageId?: string;
   replyTo?: string;
-  channel?: SessionChannel;
+  channel: SessionChannel;
 };
 
 export type InteractiveTracking = {
@@ -117,7 +123,7 @@ export type QueryResultEvent = {
   type: InternalEventType.QUERY_RESULT;
   queryKind: QueryEffectKind;
   result: unknown;
-  channel?: SessionChannel;
+  channel: SessionChannel;
 };
 
 export type HandleEvent = InboundEvent | QueryResultEvent;
@@ -159,7 +165,30 @@ export type SendCtaUrlEffect = {
   url: string;
 };
 
-export type SendEffect = SendTextEffect | SendInteractiveListEffect | SendButtonsEffect | SendCtaUrlEffect;
+export type ConsentButtons = [accept: ButtonOption, decline: ButtonOption];
+
+export type SendConsentEffect = {
+  kind: SendType.CONSENT;
+  title: string;
+  text: string;
+  content: string;
+  buttons: ConsentButtons;
+  acceptLabel: string;
+  checkboxLabel?: string;
+  reopenLabel: string;
+  whatsappText: string;
+  withTerminosLink?: true;
+};
+
+export type ChannelSendEffect = SendTextEffect | SendInteractiveListEffect | SendButtonsEffect | SendCtaUrlEffect;
+
+export type SendEffect = ChannelSendEffect | SendConsentEffect;
+
+export type SendOutcome =
+  | { kind: SendOutcomeKind.SENT; messageId: string }
+  | { kind: SendOutcomeKind.SENT_NO_ID }
+  | { kind: SendOutcomeKind.REJECTED; status: number }
+  | { kind: SendOutcomeKind.FAILED };
 
 export type QueryEffectKind =
   | "incidencia_register"
@@ -179,9 +208,11 @@ export type QueryEffectKind =
   | "analyze_incidencia_foto_intent"
   | "buscar_establecimiento"
   | "consultar_incidencia"
-  | "listar_incidencias"
+  | "consulta_cupo_diario"
+  | "consulta_reintentos_agotados"
   | "verificar_consentimiento"
-  | "registrar_consentimiento";
+  | "registrar_consentimiento"
+  | "registrar_aceptacion_terminos";
 
 export type QueryEffect = {
   kind: QueryEffectKind;

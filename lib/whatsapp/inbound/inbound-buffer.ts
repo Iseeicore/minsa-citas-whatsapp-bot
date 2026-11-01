@@ -4,6 +4,7 @@ export type PendingInbound = {
   usuarioId: string;
   waMessageId: string;
   contenido: string | null;
+  mediaId: string | null;
   tipoMensajeId: TipoMensajeId;
   fechaHora: Date;
   arrivedAt: Date;
@@ -11,8 +12,8 @@ export type PendingInbound = {
 
 export type PendingSummary = {
   count: number;
-  newestWaMessageId: string | null;
-  oldestArrivedAt: Date | null;
+  newestWaMessageId: string | undefined;
+  oldestArrivedAt: Date | undefined;
 };
 
 export type InboundBuffer = {

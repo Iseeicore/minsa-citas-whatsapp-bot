@@ -1,132 +1,135 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { handleIncidencia } from "@/lib/fsm/flows/incidencia/handlers-incidencia";
 import { isQueryEffect } from "@/lib/fsm/core/handlers-shared";
+import { InboundMediaKind } from "@/lib/enums/inbound-media-kind";
 import { MediaFailure } from "@/lib/enums/media-failure";
-import type { HandlerResult, InboundEvent, QueryResultEvent, SendEffect, Session } from "@/lib/fsm/core/types";
+import type { HandlerResult, InboundEvent, InboundMedia, QueryResultEvent, SendEffect, Session } from "@/lib/fsm/core/types";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
-import { INCIDENCIA_CANCELADA_TEXT } from "@/lib/constants/textos/incidencia";
+import { AiTaskStatus } from "@/lib/enums/ai-task-status";
+import {
+  ASK_DESCRIPCION_ANONIMO_TEXT,
+  ASK_UBICACION_DENUNCIA_TEXT,
+  AVISO_EMERGENCIA_DENUNCIA_TEXT,
+  AVISO_PRIVACIDAD_TEXT,
+  INCIDENCIA_CANCELADA_TEXT,
+} from "@/lib/constants/textos/incidencia";
 
 const FROM = "51999999999";
 
-const text = (value: string): InboundEvent => ({ from: FROM, type: "text", text: value });
-const tap = (id: string): InboundEvent => ({ from: FROM, type: "button", listId: id });
-const file = (type: "image" | "document"): InboundEvent => ({ from: FROM, type, text: type === "image" ? "foto del cobro" : undefined });
+const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
+const tap = (id: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "button", listId: id });
+const file = (type: "image" | "document"): InboundEvent => ({
+  channel: "whatsapp",
+  from: FROM,
+  type,
+  text: type === "image" ? "foto del cobro" : undefined,
+});
 const fotoIntentResult = (quiereOmitir: boolean): QueryResultEvent => ({
+  channel: "whatsapp",
   from: FROM,
   type: InternalEventType.QUERY_RESULT,
   queryKind: "analyze_incidencia_foto_intent",
   result: { quiereOmitir },
 });
 const consentCheckResult = (aceptado: boolean): QueryResultEvent => ({
+  channel: "whatsapp",
   from: FROM,
   type: InternalEventType.QUERY_RESULT,
   queryKind: "verificar_consentimiento",
   result: { aceptado },
 });
 const consentRegisterResult = (): QueryResultEvent => ({
+  channel: "whatsapp",
   from: FROM,
   type: InternalEventType.QUERY_RESULT,
   queryKind: "registrar_consentimiento",
   result: { ok: true },
 });
 
-function throughConsent(step: HandlerResult): HandlerResult {
-  let next = handleIncidencia(step.session, consentCheckResult(false));
-  next = handleIncidencia(next.session, tap("incidencia_consent_si"));
-  return handleIncidencia(next.session, consentRegisterResult());
-}
-
 const sent = (result: HandlerResult): SendEffect[] => result.effects.filter((effect): effect is SendEffect => !isQueryEffect(effect));
 const texts = (result: HandlerResult): string[] => sent(result).map((effect) => ("text" in effect ? effect.text : ""));
 const queries = (result: HandlerResult) => result.effects.filter(isQueryEffect);
 
-const identityChoice = (): Session => ({ state: "incidencia_identity_choice", slots: {}, counters: {} });
+const identityChoice = (): Session => ({ state: "incidencia_identity_choice", slots: {}, counters: {}, channel: "whatsapp" });
 
-describe("incidencia_identity_choice: nombre o anónimo", () => {
-  it("ofrece los botones nombre/anónimo", () => {
+describe("incidencia_identity_choice: documento o anónimo", () => {
+  it("ofrece los botones documento/anónimo", () => {
     const result = handleIncidencia(identityChoice(), text("cualquier cosa"));
 
     expect(sent(result)[0]).toMatchObject({ kind: "send_text" });
     expect(sent(result)[1]).toMatchObject({
       kind: "send_buttons",
+      text: "¿Deseas registrar tu denuncia con tu número de documento o prefieres que sea anónima?",
       buttons: [
-        { id: "incidencia_con_nombre", title: "Sí, doy mi nombre" },
+        { id: "incidencia_con_documento", title: "Con mi documento" },
         { id: "incidencia_anonimo", title: "Prefiero ser anónimo" },
       ],
     });
   });
 
-  it("'incidencia_con_nombre' pide el número de documento, sin decir cuántos dígitos", () => {
-    const result = handleIncidencia(identityChoice(), tap("incidencia_con_nombre"));
+  it("'incidencia_con_documento' pide el número de documento, sin decir cuántos dígitos", () => {
+    const result = handleIncidencia(identityChoice(), tap("incidencia_con_documento"));
 
     expect(result.session.state).toBe("incidencia_awaiting_dni");
     expect(texts(result)).toEqual(["Ingresa tu número de documento."]);
   });
 
-  it("'incidencia_anonimo' salta directo a verificar el consentimiento, sin pedir documento ni nombre", () => {
+  it("'incidencia_anonimo' pasa directo al relato, sin pedir documento ni volver a pedir la autorización", () => {
     const result = handleIncidencia(identityChoice(), tap("incidencia_anonimo"));
 
-    expect(result.session.state).toBe("incidencia_consent_check_pending");
-    expect(queries(result)).toEqual([{ kind: "verificar_consentimiento", payload: {} }]);
-    expect(result.session.slots[SlotKey.NOMBRE_COMPLETO]).toBeUndefined();
+    expect(result.session.state).toBe("incidencia_awaiting_descripcion");
+    expect(queries(result)).toEqual([]);
     expect(result.session.slots[SlotKey.DNI]).toBeUndefined();
+    expect(texts(result)).toEqual(["Entendemos tu preferencia por el anonimato. Cuéntame tu denuncia (*hasta 1000 caracteres*)."]);
   });
 });
 
-describe("incidencia_awaiting_dni: el largo decide el documento", () => {
+describe("incidencia_awaiting_dni: el largo decide el tipo de documento", () => {
   const awaitingDni = (): Session => ({ state: "incidencia_awaiting_dni", slots: {}, counters: {} });
 
-  it("un DNI válido se guarda y pasa al consentimiento sin consultar nada ni avisar que se verifica", () => {
-    const result = handleIncidencia(awaitingDni(), text(" 12345678 "));
+  it.each([
+    ["un DNI de 8 dígitos", " 12345678 ", "12345678"],
+    ["un carnet de extranjería de 9 dígitos", "123456789", "123456789"],
+  ])("%s se guarda sin consultar a nadie y pasa al relato", (_label, typed, saved) => {
+    const result = handleIncidencia(awaitingDni(), text(typed));
 
-    expect(result.session.state).toBe("incidencia_consent_check_pending");
-    expect(result.session.slots[SlotKey.DNI]).toBe("12345678");
-    expect(result.session.slots[SlotKey.NOMBRE_COMPLETO]).toBeUndefined();
-    expect(queries(result)).toEqual([{ kind: "verificar_consentimiento", payload: {} }]);
-    expect(texts(result)).toEqual([]);
+    expect(result.session.state).toBe("incidencia_awaiting_descripcion");
+    expect(result.session.slots[SlotKey.DNI]).toBe(saved);
+    expect(queries(result)).toEqual([]);
   });
 
-  it("un carnet de extranjería de 9 dígitos no se acepta por ahora: se ofrece escribir un DNI o seguir anónimo, sin consultar nada", () => {
-    const result = handleIncidencia(awaitingDni(), text("123456789"));
-
-    expect(result.session.state).toBe("incidencia_awaiting_dni");
-    expect(result.session.slots[SlotKey.DNI]).toBeUndefined();
-    expect(queries(result)).toHaveLength(0);
-    expect(sent(result)[0]).toMatchObject({
-      kind: "send_buttons",
-      text: "Por ahora este canal solo valida el DNI. Escribe tu DNI o continúa de forma anónima.",
-      buttons: [{ id: "incidencia_anonimo" }],
-    });
-  });
-
-  it("tocar «Continuar anónimo» desde ahí sigue a verificar el consentimiento, sin documento ni nombre", () => {
+  it("tocar «Continuar anónimo» sigue al relato, sin documento", () => {
     const result = handleIncidencia(awaitingDni(), tap("incidencia_anonimo"));
 
-    expect(result.session.state).toBe("incidencia_consent_check_pending");
+    expect(result.session.state).toBe("incidencia_awaiting_descripcion");
     expect(result.session.slots[SlotKey.DNI]).toBeUndefined();
+    expect(texts(result)).toEqual([ASK_DESCRIPCION_ANONIMO_TEXT]);
   });
-  it.each(["", "1234567", "1234567890", "abcdefgh", "1234 5678", "hdp"])("%j no es un DNI: lo pide de nuevo", (value) => {
-    const result = handleIncidencia(awaitingDni(), text(value));
 
-    expect(result.session.state).toBe("incidencia_awaiting_dni");
-    expect(texts(result)[0]).toContain("Documento inválido");
-    expect(queries(result)).toHaveLength(0);
-  });
-});
+  it.each(["", "1234567", "1234567890", "abcdefgh", "1234 5678", "hdp"])(
+    "%j no es un documento: lo pide de nuevo con la opción de seguir anónimo",
+    (value) => {
+      const result = handleIncidencia(awaitingDni(), text(value));
 
-describe("incidencia_awaiting_dni con un borrador ya escrito", () => {
-  it("tras el DNI y la autorización del tratamiento de datos, ofrece usar el borrador", () => {
+      expect(result.session.state).toBe("incidencia_awaiting_dni");
+      expect(result.session.slots[SlotKey.DNI]).toBeUndefined();
+      expect(queries(result)).toHaveLength(0);
+      expect(sent(result)[0]).toMatchObject({
+        kind: "send_buttons",
+        text: "Documento inválido. Debe tener 8 dígitos (DNI) o 9 dígitos (carnet de extranjería). Intenta de nuevo.",
+        buttons: [{ id: "incidencia_anonimo", title: "Continuar anónimo" }],
+      });
+    },
+  );
+
+  it("con un borrador ya escrito, lo ofrece usar apenas recibe el documento", () => {
     const session: Session = {
-      state: "incidencia_awaiting_dni",
+      ...awaitingDni(),
       slots: { [SlotKey.INCIDENCIA_BORRADOR]: "Me cobraron sin recibo en la ventanilla." },
-      counters: {},
     };
-    let result = handleIncidencia(session, text("12345678"));
+    const result = handleIncidencia(session, text("12345678"));
 
-    expect(result.session.state).toBe("incidencia_consent_check_pending");
-
-    result = throughConsent(result);
     expect(result.session.state).toBe("incidencia_confirm_borrador");
   });
 });
@@ -159,7 +162,26 @@ describe("incidencia_awaiting_descripcion: ruido no se registra como incidencia"
 
     expect(result.session.state).toBe("incidencia_awaiting_foto");
     expect(result.session.slots[SlotKey.DESCRIPCION_INCIDENCIA]).toBe("El consultorio estaba cerrado.");
-    expect(texts(result)[0]).toContain("imagen o un archivo");
+    expect(texts(result)).toEqual([
+      "¿Quieres enviar *imágenes* como evidencia? Es *opcional*.\n• *JPG o PNG*, hasta *5 MB* cada una, máximo *5*.\n• Selecciónalas y envíalas *juntas*: revisaremos cada una y te diremos cuáles se guardaron y cuáles no.\nSi no tienes, toca *Omitir*.",
+    ]);
+  });
+
+  it("un relato de más de 1000 caracteres se rechaza diciendo cuántos tiene", () => {
+    const result = handleIncidencia(awaitingDescripcion(), text("a b ".repeat(300)));
+
+    expect(result.session.state).toBe("incidencia_awaiting_descripcion");
+    expect(result.session.slots[SlotKey.DESCRIPCION_INCIDENCIA]).toBeUndefined();
+    expect(texts(result)).toEqual(["Tu mensaje tiene 1199 caracteres; el máximo es 1000. Resúmelo y envíalo de nuevo."]);
+  });
+
+  it("un mensaje sin texto vuelve a pedir el relato, con el documento enmascarado si lo dio", () => {
+    const anonimo = handleIncidencia(awaitingDescripcion(), text("   "));
+    const conDocumento = handleIncidencia({ ...awaitingDescripcion(), slots: { [SlotKey.DNI]: "12347453" } }, text(""));
+
+    expect(texts(anonimo)).toEqual([ASK_DESCRIPCION_ANONIMO_TEXT]);
+    expect(texts(conDocumento)).toEqual(["Cuéntame tu denuncia, documento ****7453 (*hasta 1000 caracteres*)."]);
+    expect(conDocumento.session.state).toBe("incidencia_awaiting_descripcion");
   });
 
   it("la evidencia se ofrece siempre: ya no depende de que exista un servicio de imágenes", () => {
@@ -176,23 +198,30 @@ describe("incidencia_awaiting_descripcion: ruido no se registra como incidencia"
 });
 
 describe("el registro final: con la persona o anónimo", () => {
-  const submission = (step: HandlerResult) =>
-    queries(step)[0].payload.submission as { dni: string | null; nombreCompleto: string | null; mediaDataUri?: string };
+  const submission = (step: HandlerResult) => queries(step)[0].payload.submission as { dni: string | null; mediaDataUris: string[] };
   const confirmar = (step: HandlerResult) => handleIncidencia(step.session, tap("incidencia_confirmar_registro_si"));
+  const registrarAnonimo = (session: Session) => {
+    const descripcion = handleIncidencia(session, tap("incidencia_anonimo"));
+    const foto = handleIncidencia(descripcion.session, text("El consultorio estaba cerrado."));
+    return confirmar(handleIncidencia(foto.session, text("OMITIR")));
+  };
 
-  it("con DNI: lleva el documento y ningún nombre", () => {
-    let step = handleIncidencia(identityChoice(), tap("incidencia_con_nombre"));
-    step = handleIncidencia(step.session, text("12345678"));
-    step = throughConsent(step);
+  it.each([
+    ["un DNI", "12345678"],
+    ["un carnet de extranjería", "123456789"],
+  ])("con %s: lleva solo el documento, sin nombre", (_label, documento) => {
+    let step = handleIncidencia(identityChoice(), tap("incidencia_con_documento"));
+    step = handleIncidencia(step.session, text(documento));
+    expect(texts(step)).toEqual([`Cuéntame tu denuncia, documento ****${documento.slice(-4)} (*hasta 1000 caracteres*).`]);
     step = handleIncidencia(step.session, text("El consultorio estaba cerrado."));
     step = handleIncidencia(step.session, text("OMITIR"));
     expect(step.session.state).toBe("incidencia_confirm_registro");
+    expect(texts(step)[0]).toContain(`Identificado con documento terminado en ${documento.slice(-4)}`);
     step = confirmar(step);
 
     expect(submission(step)).toEqual({
       waId: FROM,
-      dni: "12345678",
-      nombreCompleto: null,
+      dni: documento,
       descripcion: "El consultorio estaba cerrado.",
       establecimientoId: null,
       mediaDataUris: [],
@@ -201,26 +230,17 @@ describe("el registro final: con la persona o anónimo", () => {
   });
 
   it("con el establecimiento confirmado: el registro lleva su id", () => {
-    let step = handleIncidencia({ ...identityChoice(), slots: { [SlotKey.INCIDENCIA_ESTABLECIMIENTO_ID]: 7 } }, tap("incidencia_anonimo"));
-    step = throughConsent(step);
-    step = handleIncidencia(step.session, text("El consultorio estaba cerrado."));
-    step = handleIncidencia(step.session, text("OMITIR"));
-    step = confirmar(step);
+    const step = registrarAnonimo({ ...identityChoice(), slots: { [SlotKey.INCIDENCIA_ESTABLECIMIENTO_ID]: 7 } });
 
     expect(submission(step)).toMatchObject({ establecimientoId: 7 });
   });
 
-  it("anónimo: llega con documento y nombre en null", () => {
-    let step = handleIncidencia(identityChoice(), tap("incidencia_anonimo"));
-    step = throughConsent(step);
-    step = handleIncidencia(step.session, text("El consultorio estaba cerrado."));
-    step = handleIncidencia(step.session, text("OMITIR"));
-    step = confirmar(step);
+  it("anónimo: llega sin documento", () => {
+    const step = registrarAnonimo(identityChoice());
 
     expect(submission(step)).toEqual({
       waId: FROM,
       dni: null,
-      nombreCompleto: null,
       descripcion: "El consultorio estaba cerrado.",
       establecimientoId: null,
       mediaDataUris: [],
@@ -241,10 +261,11 @@ const conImagenes = (cantidad: number): Session => ({
     [SlotKey.INCIDENCIA_IMAGENES]: JSON.stringify(Array.from({ length: cantidad }, (_, i) => pngDe(i))),
   },
   counters: {},
+  channel: "whatsapp",
 });
 
 function awaitingFoto(): Session {
-  return { state: "incidencia_awaiting_foto", slots: { descripcionIncidencia: "Mala atención" }, counters: {} };
+  return { state: "incidencia_awaiting_foto", slots: { descripcionIncidencia: "Mala atención" }, counters: {}, channel: "whatsapp" };
 }
 
 describe("incidencia_awaiting_foto: hasta cinco imágenes de referencia", () => {
@@ -264,11 +285,15 @@ describe("incidencia_awaiting_foto: hasta cinco imágenes de referencia", () => 
     expect(texts(result)[0]).toContain("(2 de 5)");
   });
 
-  it("al llegar a la quinta pasa a confirmar y avisa que es el máximo", () => {
+  it("al llegar a la quinta pasa a confirmar en un solo mensaje, con el acuse delante del resumen", () => {
     const result = handleIncidencia(conImagenes(4), { ...file("image"), mediaDataUri: PNG_B });
 
     expect(result.session.state).toBe("incidencia_confirm_registro");
-    expect(texts(result)[0]).toContain("es el máximo por denuncia");
+    expect(sent(result)).toHaveLength(1);
+    expect(texts(result)[0].startsWith("Recibimos tu imagen (5 de 5): se guardó.\n\nLa información está lista para ser registrada.")).toBe(
+      true,
+    );
+    expect(texts(result)[0]).toContain("Imágenes adjuntas: 5");
     expect(imagenesDe(result)).toHaveLength(5);
   });
 
@@ -283,7 +308,9 @@ describe("incidencia_awaiting_foto: hasta cinco imágenes de referencia", () => 
     const result = handleIncidencia(awaitingFoto(), { ...file("image"), mediaFailure: MediaFailure.TOO_LARGE });
 
     expect(result.session.state).toBe("incidencia_awaiting_foto");
-    expect(texts(result)[0]).toContain("pesa más de 5 MB y no se guardó");
+    expect(texts(result)[0]).toBe(
+      "Recibimos tu imagen (0 de 5): no se guardó, porque pesa más de 5 MB. Puedes enviar otra imagen o tocar *Omitir* para continuar sin ella.",
+    );
     expect(texts(result)[0]).toContain("Omitir");
     expect(result.session.slots[SlotKey.INCIDENCIA_IMAGENES]).toBeUndefined();
   });
@@ -301,14 +328,14 @@ describe("incidencia_awaiting_foto: hasta cinco imágenes de referencia", () => 
     const result = handleIncidencia(awaitingFoto(), file("image"));
 
     expect(result.session.state).toBe("incidencia_awaiting_foto");
-    expect(texts(result)[0]).toContain("No pudimos descargar esa imagen desde WhatsApp, por eso no se guardó");
+    expect(texts(result)[0]).toContain("no se guardó, porque no se pudo descargar de WhatsApp");
     expect(result.session.slots[SlotKey.INCIDENCIA_IMAGENES]).toBeUndefined();
   });
 
   it("un archivo que no es imagen válida se rechaza con su motivo", () => {
     const result = handleIncidencia(awaitingFoto(), { ...file("image"), mediaDataUri: "data:text/html;base64,PGI+" });
 
-    expect(texts(result)[0]).toContain("no es una imagen válida");
+    expect(texts(result)[0]).toContain("no se guardó, porque no es una imagen JPG o PNG válida.");
   });
 
   it.each([
@@ -320,7 +347,7 @@ describe("incidencia_awaiting_foto: hasta cinco imágenes de referencia", () => 
     const result = handleIncidencia(conImagenes(1), { ...file("image"), mediaDataUri });
 
     expect(result.session.state).toBe("incidencia_awaiting_foto");
-    expect(texts(result)[0]).toContain("no es una imagen válida");
+    expect(texts(result)[0]).toContain("no se guardó, porque no es una imagen JPG o PNG válida.");
     expect(imagenesDe(result)).toHaveLength(1);
   });
 
@@ -336,7 +363,7 @@ describe("incidencia_awaiting_foto: hasta cinco imágenes de referencia", () => 
     const result = handleIncidencia(awaitingFoto(), file("document"));
 
     expect(result.session.state).toBe("incidencia_awaiting_foto");
-    expect(texts(result)[0]).toContain("ese documento no se guardó");
+    expect(texts(result)[0]).toContain("Solo aceptamos imágenes JPG o PNG de hasta 5 MB; ese archivo no se guardó.");
     expect(texts(result)[0]).not.toContain("se registró tu evidencia");
   });
 
@@ -363,6 +390,7 @@ describe("incidencia_awaiting_foto: hasta cinco imágenes de referencia", () => 
   it("al registrar, las imágenes salen de la sesión; si alguna pesaba de más se avisa", () => {
     const pending: Session = { state: "incidencia_submit_pending", slots: conImagenes(2).slots, counters: {} };
     const tooBig = handleIncidencia(pending, {
+      channel: "whatsapp",
       from: FROM,
       type: InternalEventType.QUERY_RESULT,
       queryKind: "incidencia_register",
@@ -382,7 +410,7 @@ describe("incidencia_awaiting_foto: hasta cinco imágenes de referencia", () => 
   });
 
   it("tocar el botón Omitir pide confirmar el registro igual que escribir OMITIR, sin IA ni acuse", () => {
-    const result = handleIncidencia(awaitingFoto(), { from: FROM, type: "button", listId: "incidencia_foto_omitir" });
+    const result = handleIncidencia(awaitingFoto(), { channel: "whatsapp", from: FROM, type: "button", listId: "incidencia_foto_omitir" });
 
     expect(result.session.state).toBe("incidencia_confirm_registro");
     expect(queries(result)).toHaveLength(0);
@@ -451,9 +479,9 @@ describe("«quiero cerrar» cancela desde cualquier paso", () => {
       { state: "incidencia_confirm_ubicacion", slots: { [SlotKey.INCIDENCIA_ESTABLECIMIENTO_PROPUESTO]: "{}" }, counters: {} },
     ],
     ["omitir ubicación", { state: "incidencia_confirm_omitir", slots: {}, counters: {} }],
-    ["nombre o anónimo", identityChoice()],
+    ["documento o anónimo", identityChoice()],
     ["documento", { state: "incidencia_awaiting_dni", slots: {}, counters: {} }],
-    ["relato", { state: "incidencia_awaiting_descripcion", slots: { [SlotKey.NOMBRE_COMPLETO]: "Ana" }, counters: {} }],
+    ["relato", { state: "incidencia_awaiting_descripcion", slots: { [SlotKey.DNI]: "12345678" }, counters: {} }],
     [
       "borrador",
       {
@@ -490,7 +518,7 @@ describe("«quiero cerrar» cancela desde cualquier paso", () => {
   });
 
   it("tocar un botón no cancela", () => {
-    expect(handleIncidencia(identityChoice(), tap("incidencia_anonimo")).session.state).toBe("incidencia_consent_check_pending");
+    expect(handleIncidencia(identityChoice(), tap("incidencia_anonimo")).session.state).toBe("incidencia_awaiting_descripcion");
   });
 });
 
@@ -514,10 +542,26 @@ describe("incidencia_foto_intent_pending: resuelve lo que dijo la IA", () => {
     expect(result.session.state).toBe("incidencia_awaiting_foto");
     expect(queries(result)).toHaveLength(0);
   });
+
+  it("si la IA no está disponible, vuelve a pedir la evidencia y no da por omitida la foto", () => {
+    const unavailable: QueryResultEvent = {
+      channel: "whatsapp",
+      from: FROM,
+      type: InternalEventType.QUERY_RESULT,
+      queryKind: "analyze_incidencia_foto_intent",
+      result: { status: AiTaskStatus.UNAVAILABLE, quiereOmitir: true },
+    };
+
+    const result = handleIncidencia(pending(), unavailable);
+
+    expect(result.session.state).toBe("incidencia_awaiting_foto");
+    expect(queries(result)).toHaveLength(0);
+  });
 });
 
 describe("incidencia_submit_pending: el resultado del registro", () => {
   const submitResult = (result: { status: string; reason?: string; codigo?: string }): QueryResultEvent => ({
+    channel: "whatsapp",
     from: FROM,
     type: InternalEventType.QUERY_RESULT,
     queryKind: "incidencia_register",
@@ -525,39 +569,45 @@ describe("incidencia_submit_pending: el resultado del registro", () => {
   });
   const pending = (): Session => ({ state: "incidencia_submit_pending", slots: { descripcionIncidencia: "Mala atención" }, counters: {} });
 
-  it("aceptado sin establecimiento: solo agradece, sin código", () => {
+  const withPlace = (extra: Session["slots"] = {}): Session => ({
+    ...pending(),
+    slots: {
+      ...pending().slots,
+      [SlotKey.INCIDENCIA_ESTABLECIMIENTO_ID]: 7,
+      [SlotKey.INCIDENCIA_ESTABLECIMIENTO_NOMBRE]: "HOSPITAL NACIONAL DOS DE MAYO",
+      ...extra,
+    },
+  });
+
+  it("aceptado sin establecimiento: entrega el código en un solo mensaje, sin nombrar el lugar", () => {
     const result = handleIncidencia(pending(), submitResult({ status: "accepted", codigo: "MINSA-2026-000123" }));
 
     expect(result.session.state).toBe("incidencia_confirmed");
-    expect(texts(result)).toEqual(["Gracias por tu denuncia, ya se registró."]);
+    expect(texts(result)).toEqual([
+      "¡Gracias! Tu denuncia quedó registrada con el código *MINSA-2026-000123*. Guárdalo: para ver su estado, elige *Consultar mi denuncia* en el menú o escribe tu código. ¡Hasta pronto!",
+    ]);
     expect(result.outcome).toBe("closed");
   });
 
-  it("aceptado con establecimiento, anónimo: entrega el código de seguimiento sin prometer contacto", () => {
-    const withPlace: Session = { ...pending(), slots: { ...pending().slots, [SlotKey.INCIDENCIA_ESTABLECIMIENTO_ID]: 7 } };
-    const result = handleIncidencia(withPlace, submitResult({ status: "accepted", codigo: "MINSA-2026-000123" }));
+  it("aceptado con establecimiento, anónimo: código y establecimiento en negrita, sin prometer contacto", () => {
+    const result = handleIncidencia(withPlace(), submitResult({ status: "accepted", codigo: "MINSA-2026-A-000123" }));
 
     expect(texts(result)).toEqual([
-      "¡Gracias! Tu denuncia quedó registrada con el código MINSA-2026-000123. Guárdalo para darle seguimiento. Guarda tu código: lo necesitarás para cualquier consulta posterior sobre esta denuncia.",
+      "¡Gracias! Tu denuncia quedó registrada con el código *MINSA-2026-A-000123* en *HOSPITAL NACIONAL DOS DE MAYO*. Guárdalo: para ver su estado, elige *Consultar mi denuncia* en el menú o escribe tu código. ¡Hasta pronto!",
     ]);
   });
 
   it("aceptado con establecimiento, identificado (tiene DNI): avisa que el área se comunicará", () => {
-    const withPlace: Session = {
-      ...pending(),
-      slots: { ...pending().slots, [SlotKey.INCIDENCIA_ESTABLECIMIENTO_ID]: 7, [SlotKey.DNI]: "12345678" },
-    };
-    const result = handleIncidencia(withPlace, submitResult({ status: "accepted", codigo: "MINSA-2026-000123" }));
+    const result = handleIncidencia(
+      withPlace({ [SlotKey.DNI]: "12345678" }),
+      submitResult({ status: "accepted", codigo: "MINSA-2026-000123" }),
+    );
 
     expect(texts(result)).toEqual([
-      "¡Gracias! Tu denuncia quedó registrada con el código MINSA-2026-000123. Guárdalo para darle seguimiento. Si el área responsable necesita información adicional, se comunicará contigo.",
+      "¡Gracias! Tu denuncia quedó registrada con el código *MINSA-2026-000123* en *HOSPITAL NACIONAL DOS DE MAYO*. Guárdalo: para ver su estado, elige *Consultar mi denuncia* en el menú o escribe tu código. Si el área responsable necesita información adicional, se comunicará contigo. ¡Hasta pronto!",
     ]);
   });
 
-  it("aceptado con establecimiento pero sin código (una reentrega que no lo pudo leer): solo agradece", () => {
-    const withPlace: Session = { ...pending(), slots: { ...pending().slots, [SlotKey.INCIDENCIA_ESTABLECIMIENTO_ID]: 7 } };
-    expect(texts(handleIncidencia(withPlace, submitResult({ status: "accepted" })))).toEqual(["Gracias por tu denuncia, ya se registró."]);
-  });
   it("tope diario alcanzado: avisa que podrá registrar otra mañana y cierra", () => {
     const result = handleIncidencia(pending(), submitResult({ status: "rejected", reason: "daily_limit" }));
 
@@ -565,46 +615,63 @@ describe("incidencia_submit_pending: el resultado del registro", () => {
     expect(texts(result)[0]).toContain("Podrás registrar otra mañana");
   });
 
-  it("fallido: avisa que no se pudo registrar", () => {
+  it("fallido: se disculpa y pide intentarlo más tarde", () => {
     const result = handleIncidencia(pending(), submitResult({ status: "error" }));
 
     expect(result.session.state).toBe("incidencia_failed");
-    expect(texts(result)[0]).toContain("No pudimos registrar tu denuncia");
+    expect(texts(result)).toEqual([
+      "Lo sentimos, no pudimos registrar tu denuncia en este momento. Por favor, inténtalo de nuevo más tarde.",
+    ]);
+  });
+
+  it("una imagen que pasó del tope al registrar: lo dice con el tope de 5 MB", () => {
+    const result = handleIncidencia(pending(), submitResult({ status: "rejected", reason: "media_too_large" }));
+
+    expect(texts(result)).toEqual(["No pudimos registrar tu denuncia porque una de las imágenes pesa más de 5 MB."]);
   });
 });
 
 describe("incidencia_consent_*: autorización del tratamiento de datos", () => {
   const checkPending = (): Session => ({
     state: "incidencia_consent_check_pending",
-    slots: { [SlotKey.NOMBRE_COMPLETO]: "Ana" },
+    slots: { [SlotKey.DNI]: "12345678" },
     counters: {},
   });
   const choice = (): Session => ({ state: "incidencia_consent_choice", slots: {}, counters: {} });
   const registerPending = (): Session => ({ state: "incidencia_consent_register_pending", slots: {}, counters: {} });
 
-  it("si ya había autorizado antes, salta directo al relato sin volver a preguntar", () => {
+  it("si ya había autorizado antes, salta directo a pedir el establecimiento sin volver a preguntar", () => {
     const result = handleIncidencia(checkPending(), consentCheckResult(true));
 
-    expect(result.session.state).toBe("incidencia_awaiting_descripcion");
+    expect(result.session.state).toBe("incidencia_awaiting_ubicacion");
     expect(queries(result)).toHaveLength(0);
+    expect(texts(result)).toEqual([`${AVISO_EMERGENCIA_DENUNCIA_TEXT}\n\n${ASK_UBICACION_DENUNCIA_TEXT}`]);
   });
 
-  it("si nunca autorizó, muestra el aviso de privacidad con los botones Autorizo/No autorizo", () => {
+  it("si nunca autorizó, manda un solo efecto de consentimiento: modal en el Chat-bot y botones Autorizo/No autorizo en WhatsApp", () => {
     const result = handleIncidencia(checkPending(), consentCheckResult(false));
 
     expect(result.session.state).toBe("incidencia_consent_choice");
-    expect(sent(result)[1]).toMatchObject({
-      kind: "send_buttons",
-      buttons: [
-        { id: "incidencia_consent_si", title: "Sí, autorizo" },
-        { id: "incidencia_consent_no", title: "No autorizo" },
-      ],
-    });
+    expect(sent(result)).toEqual([
+      {
+        kind: "send_consent",
+        title: "Autorización de datos",
+        text: "Para registrar tu denuncia necesitamos tu autorización.",
+        content: AVISO_PRIVACIDAD_TEXT,
+        buttons: [
+          { id: "incidencia_consent_si", title: "Sí, autorizo" },
+          { id: "incidencia_consent_no", title: "No autorizo" },
+        ],
+        acceptLabel: "Acepto, autorizo mis datos",
+        reopenLabel: "Revisar autorización",
+        whatsappText: `${AVISO_PRIVACIDAD_TEXT}\n\n¿Autorizas el tratamiento de tus datos?`,
+      },
+    ]);
   });
 
   it("los botones de la autorización caben en los 20 caracteres que WhatsApp admite", () => {
     const result = handleIncidencia(checkPending(), consentCheckResult(false));
-    const buttons = (sent(result)[1] as { buttons: { title: string }[] }).buttons;
+    const buttons = (sent(result)[0] as { buttons: { title: string }[] }).buttons;
 
     for (const button of buttons) expect(button.title.length).toBeLessThanOrEqual(20);
   });
@@ -633,10 +700,10 @@ describe("incidencia_consent_*: autorización del tratamiento de datos", () => {
     expect(queries(result)).toEqual([{ kind: "registrar_consentimiento", payload: {} }]);
   });
 
-  it("tras registrar el consentimiento, pasa al relato", () => {
+  it("tras registrar el consentimiento, pide el establecimiento", () => {
     const result = handleIncidencia(registerPending(), consentRegisterResult());
 
-    expect(result.session.state).toBe("incidencia_awaiting_descripcion");
+    expect(result.session.state).toBe("incidencia_awaiting_ubicacion");
   });
 
   it("«No autorizo» cierra sin registrar nada y sin ofrecer reintento", () => {
@@ -665,6 +732,7 @@ describe("incidencia_confirm_registro: checklist final antes de enviar", () => {
     state: "incidencia_confirm_registro",
     slots: { [SlotKey.DESCRIPCION_INCIDENCIA]: "Me cobraron sin recibo." },
     counters: {},
+    channel: "whatsapp",
   });
 
   it("«Registrar» dispara el registro real", () => {
@@ -690,5 +758,118 @@ describe("incidencia_confirm_registro: checklist final antes de enviar", () => {
     expect(result.session.state).toBe("incidencia_confirm_registro");
     expect(texts(result)[0]).toContain("No pudimos identificar tu respuesta");
     expect(sent(result)[1]).toMatchObject({ kind: "send_buttons" });
+  });
+});
+
+describe("incidencia_awaiting_foto: las imágenes que llegan juntas reciben una sola respuesta", () => {
+  const lote = (...media: InboundMedia[]): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "image", media });
+  const valida = (indice: number): InboundMedia => ({ kind: InboundMediaKind.DATA, dataUri: pngDe(indice) });
+  const LISTO = [{ id: "incidencia_foto_listo", title: "Listo" }];
+
+  it("un lote de 3 imágenes se guarda entero y se responde una vez, con el botón Listo", () => {
+    const result = handleIncidencia(awaitingFoto(), lote(valida(10), valida(11), valida(12)));
+
+    expect(result.session.state).toBe("incidencia_awaiting_foto");
+    expect(imagenesDe(result)).toEqual([pngDe(10), pngDe(11), pngDe(12)]);
+    expect(sent(result)).toEqual([
+      {
+        kind: "send_buttons",
+        text: "Recibimos 3 imágenes (3 de 5): las 3 se guardaron. Puedes enviar más o tocar *Listo* para continuar.",
+        buttons: LISTO,
+      },
+    ]);
+  });
+
+  it("un lote con rechazos de distinto motivo dice cuántas se guardaron y por qué no las otras, agrupadas", () => {
+    const result = handleIncidencia(
+      awaitingFoto(),
+      lote(
+        valida(10),
+        { kind: InboundMediaKind.FAILURE, failure: MediaFailure.TOO_LARGE },
+        { kind: InboundMediaKind.DATA, dataUri: "data:text/html;base64,PGI+" },
+        { kind: InboundMediaKind.FAILURE, failure: MediaFailure.UNREADABLE },
+      ),
+    );
+
+    expect(imagenesDe(result)).toEqual([pngDe(10)]);
+    expect(texts(result)).toEqual([
+      "Recibimos 4 imágenes (1 de 5): 1 se guardó y 3 no, porque 1 pesa más de 5 MB, 1 no es una imagen JPG o PNG válida y 1 no se pudo descargar de WhatsApp. Puedes enviar más o tocar *Listo* para continuar.",
+    ]);
+  });
+
+  it("varias rechazadas por el mismo motivo se cuentan juntas, en plural", () => {
+    const result = handleIncidencia(
+      awaitingFoto(),
+      lote(
+        { kind: InboundMediaKind.FAILURE, failure: MediaFailure.TOO_LARGE },
+        { kind: InboundMediaKind.FAILURE, failure: MediaFailure.TOO_LARGE },
+      ),
+    );
+
+    expect(result.session.slots[SlotKey.INCIDENCIA_IMAGENES]).toBeUndefined();
+    expect(sent(result)).toEqual([
+      {
+        kind: "send_buttons",
+        text: "Recibimos 2 imágenes (0 de 5): ninguna se guardó, porque pesan más de 5 MB. Puedes enviar otra imagen o tocar *Omitir* para continuar sin ella.",
+        buttons: [{ id: "incidencia_foto_omitir", title: "Omitir" }],
+      },
+    ]);
+  });
+
+  it("una imagen repetida dentro del mismo lote, o ya guardada antes, no se guarda dos veces", () => {
+    const result = handleIncidencia(conImagenes(1), lote(valida(10), valida(10), valida(0)));
+
+    expect(imagenesDe(result)).toEqual([pngDe(0), pngDe(10)]);
+    expect(texts(result)[0]).toBe(
+      "Recibimos 3 imágenes (2 de 5): 1 se guardó y 2 no, porque ya las habías enviado. Puedes enviar más o tocar *Listo* para continuar.",
+    );
+  });
+
+  it("las que pasan del máximo de 5 se cuentan como no guardadas y el tope pasa al resumen en un solo mensaje", () => {
+    const result = handleIncidencia(conImagenes(3), lote(valida(10), valida(11), valida(12), valida(13)));
+
+    expect(result.session.state).toBe("incidencia_confirm_registro");
+    expect(imagenesDe(result)).toEqual([pngDe(0), pngDe(1), pngDe(2), pngDe(10), pngDe(11)]);
+    expect(sent(result)).toHaveLength(1);
+    expect(sent(result)[0]).toMatchObject({ kind: "send_buttons", buttons: [{ title: "Registrar" }, { title: "Cancelar" }] });
+    expect(
+      texts(result)[0].startsWith(
+        "Recibimos 4 imágenes (5 de 5): 2 se guardaron y 2 no, porque superan el máximo de 5.\n\nLa información está lista para ser registrada.",
+      ),
+    ).toBe(true);
+    expect(texts(result)[0]).toContain("Imágenes adjuntas: 5");
+  });
+
+  it("un álbum de 5 se responde con un único mensaje que ya es el resumen para registrar", () => {
+    const result = handleIncidencia(awaitingFoto(), lote(valida(10), valida(11), valida(12), valida(13), valida(14)));
+
+    expect(result.session.state).toBe("incidencia_confirm_registro");
+    expect(sent(result)).toHaveLength(1);
+    expect(texts(result)[0].startsWith("Recibimos 5 imágenes (5 de 5): las 5 se guardaron.\n\n")).toBe(true);
+  });
+
+  it("las que la descarga dejó fuera por pasar del máximo también se cuentan como no guardadas", () => {
+    const result = handleIncidencia(awaitingFoto(), lote(valida(10), { kind: InboundMediaKind.FAILURE, failure: MediaFailure.OVER_LIMIT }));
+
+    expect(texts(result)[0]).toContain("1 se guardó y 1 no, porque supera el máximo de 5.");
+  });
+
+  it("una sola imagen por el camino de siempre responde igual que un lote de una", () => {
+    const sola = handleIncidencia(awaitingFoto(), { ...file("image"), mediaDataUri: pngDe(10) });
+    const deUna = handleIncidencia(awaitingFoto(), lote(valida(10)));
+
+    expect(sola).toEqual(deUna);
+    expect(texts(sola)).toEqual(["Recibimos tu imagen (1 de 5): se guardó. Puedes enviar más o tocar *Listo* para continuar."]);
+  });
+
+  it("el acuse respeta el máximo que fija EVIDENCE_IMAGE_MAX_MB", () => {
+    vi.stubEnv("EVIDENCE_IMAGE_MAX_MB", "3");
+    try {
+      const result = handleIncidencia(awaitingFoto(), lote({ kind: InboundMediaKind.FAILURE, failure: MediaFailure.TOO_LARGE }));
+
+      expect(texts(result)[0]).toContain("no se guardó, porque pesa más de 3 MB");
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

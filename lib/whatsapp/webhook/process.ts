@@ -6,7 +6,7 @@ import { withTurnLock } from "@/lib/fsm/session/turn-lock";
 import { failureNoticeThrottle } from "@/lib/fsm/core/failure-notice";
 import { findSession, sessionRowExists } from "@/lib/fsm/session/session-store";
 import { screenInbound } from "@/lib/security/perimeter";
-import { inboundRateLimiter } from "@/lib/security/rate-limiter";
+import { evidenceImageRateLimiter, inboundRateLimiter } from "@/lib/security/rate-limiter";
 import { PerimeterAction } from "@/lib/enums/perimeter-action";
 import {
   type WhatsAppContact,
@@ -28,14 +28,21 @@ import { createPostgresInboundBuffer } from "@/lib/whatsapp/inbound/postgres-inb
 import { resolveWindowMs } from "@/lib/whatsapp/inbound/inbound-policy";
 import { INTERRUPTION_NOTICE_TEXT } from "@/lib/constants/textos/fallas";
 import { isObject } from "@/lib/utils/type-guards";
+import { hasSandboxPrefix } from "@/lib/utils/session-ids";
+import { logger } from "@/lib/observability/logger";
+import { tail } from "@/lib/observability/mask";
+import { fromUnixSeconds } from "@/lib/time/epoch-seconds";
+
+type StagedTurn = { waId: string; messageId: string; respond: () => Promise<void>; marks: LatencyMarks };
 
 const inboundCoalescer = createInboundCoalescer({
   buffer: createPostgresInboundBuffer(),
   runTurn: withTurnLock,
-  answer: answerMessage,
+  answer: (turn, usuarioId, marks) => answerMessage(turn.message, usuarioId, marks, turn.mediaIds),
   notifyStale: async (waId) => {
     if (failureNoticeThrottle.shouldNotify(waId)) await sendFixedReply(waId, INTERRUPTION_NOTICE_TEXT);
   },
+  reportFailure: answerFailure,
   sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
   now: Date.now,
 });
@@ -43,7 +50,7 @@ const inboundCoalescer = createInboundCoalescer({
 async function claimInboundMessage(
   message: WhatsAppMessage,
   usuarioId: string,
-  stored: { content: string | null; mediaId: string | null; timestamp: Date },
+  stored: { content: string | undefined; mediaId: string | undefined; timestamp: Date },
 ): Promise<boolean> {
   try {
     await prisma.$transaction([
@@ -71,20 +78,20 @@ async function stageInboundMessage(
   message: WhatsAppMessage,
   contact: WhatsAppContact | undefined,
   marks: LatencyMarks,
-): Promise<(() => Promise<void>) | null> {
+): Promise<(() => Promise<void>) | undefined> {
   if (!isDatabaseEnabled()) {
-    if (!inboundDedupe.claim(message.id)) return null;
+    if (!inboundDedupe.claim(message.id)) return undefined;
     marks.mark("staged");
     return () =>
       withTurnLock(message.from_user_id, () => {
         marks.mark("lock");
-        return answerMessage(message, null, marks);
+        return answerMessage(message, undefined, marks);
       });
   }
 
   const profileName = contact?.profile?.name;
   const phoneNumber = message.from ?? contact?.wa_id;
-  const timestamp = new Date(Number(message.timestamp) * 1000);
+  const timestamp = fromUnixSeconds(message.timestamp);
   const { content, mediaId } = extractContentAndMedia(message);
 
   const [[, usuario], session] = await Promise.all([
@@ -108,11 +115,47 @@ async function stageInboundMessage(
     findSession(message.from_user_id),
   ]);
 
-  if (!(await claimInboundMessage(message, usuario.id, { content, mediaId, timestamp }))) return null;
+  if (!(await claimInboundMessage(message, usuario.id, { content, mediaId, timestamp }))) return undefined;
 
   marks.mark("staged");
-  const windowMs = resolveWindowMs({ state: session?.state ?? null, type: message.type });
+  const windowMs = resolveWindowMs({ state: session?.state, type: message.type });
   return () => inboundCoalescer.handle({ message, usuarioId: usuario.id, windowMs, marks });
+}
+
+async function screenAndStage(message: WhatsAppMessage, contact: WhatsAppContact | undefined): Promise<StagedTurn | undefined> {
+  const marks = createLatencyMarks();
+  const decision = await screenInbound(
+    { waId: message.from_user_id, type: message.type, text: message.text?.body, messageId: message.id },
+    {
+      limiter: inboundRateLimiter,
+      evidenceLimiter: evidenceImageRateLimiter,
+      hasSession: sessionRowExists,
+      sessionState: async (waId) => (await findSession(waId))?.state,
+    },
+  );
+  if (decision.action === PerimeterAction.DROP) return undefined;
+  if (decision.action === PerimeterAction.REJECT) {
+    await sendFixedReply(message.from_user_id, decision.reply);
+    return undefined;
+  }
+  marks.mark("perimeter");
+
+  if (!tapReplyTo(message)) void sendTypingIndicator(message.id);
+
+  const respond = await stageInboundMessage(message, contact, marks);
+  return respond ? { waId: message.from_user_id, messageId: message.id, respond, marks } : undefined;
+}
+
+async function screenAndStageOrAnswerFailure(
+  message: WhatsAppMessage,
+  contact: WhatsAppContact | undefined,
+): Promise<StagedTurn | undefined> {
+  try {
+    return await screenAndStage(message, contact);
+  } catch (error) {
+    await answerFailure(message.from_user_id, error);
+    return undefined;
+  }
 }
 
 export async function processValue(value: WhatsAppValue) {
@@ -121,33 +164,19 @@ export async function processValue(value: WhatsAppValue) {
     contactsByWaId.set(contact.user_id, contact);
   }
 
-  const staged: Array<{ waId: string; messageId: string; respond: () => Promise<void>; marks: LatencyMarks }> = [];
+  const staged: StagedTurn[] = [];
 
   if (isDatabaseEnabled()) await processBsuidChanges(value);
 
   for (const message of value.messages ?? []) {
     if (message.type === "system") continue;
-
-    const marks = createLatencyMarks();
-    const decision = await screenInbound(
-      { waId: message.from_user_id, type: message.type, text: message.text?.body, messageId: message.id },
-      { limiter: inboundRateLimiter, hasSession: sessionRowExists },
-    );
-    if (decision.action === PerimeterAction.DROP) continue;
-    if (decision.action === PerimeterAction.REJECT) {
-      await sendFixedReply(message.from_user_id, decision.reply);
+    if (hasSandboxPrefix(message.from_user_id)) {
+      logger.warn("webhook.sandbox_id_dropped", { waId: tail(message.from_user_id), messageType: message.type });
       continue;
     }
-    marks.mark("perimeter");
 
-    if (!tapReplyTo(message)) void sendTypingIndicator(message.id);
-
-    try {
-      const respond = await stageInboundMessage(message, contactsByWaId.get(message.from_user_id), marks);
-      if (respond) staged.push({ waId: message.from_user_id, messageId: message.id, respond, marks });
-    } catch (error) {
-      await answerFailure(message.from_user_id, error);
-    }
+    const turn = await screenAndStageOrAnswerFailure(message, contactsByWaId.get(message.from_user_id));
+    if (turn) staged.push(turn);
   }
 
   await Promise.all(

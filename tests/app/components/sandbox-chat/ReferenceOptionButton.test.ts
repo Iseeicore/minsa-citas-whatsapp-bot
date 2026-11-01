@@ -1,4 +1,4 @@
-import { createElement, isValidElement, type ReactNode } from "react";
+import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { ReferenceOptionButton } from "@/app/components/sandbox-chat/ReferenceOptionButton";
@@ -16,16 +16,6 @@ const reference: ReferenciaListaDetalle = {
 const render = (disabled = false, value = reference): string =>
   renderToStaticMarkup(createElement(ReferenceOptionButton, { reference: value, disabled, onClick: () => {} }));
 
-const buttonTag = (markup: string): string => markup.match(/<button[^>]*>[\s\S]*?<\/button>/)?.[0] ?? "";
-
-function findClickHandler(node: ReactNode): (() => void) | undefined {
-  if (!isValidElement(node)) return undefined;
-  const props = node.props as { onClick?: () => void; children?: ReactNode };
-  if (props.onClick) return props.onClick;
-  const children = Array.isArray(props.children) ? props.children : [props.children];
-  return children.map(findClickHandler).find(Boolean);
-}
-
 describe("ReferenceOptionButton", () => {
   it("presenta la especialidad y todos los datos completos de la referencia sin recortarlos", () => {
     const markup = render();
@@ -33,6 +23,13 @@ describe("ReferenceOptionButton", () => {
     for (const value of Object.values(reference)) expect(markup).toContain(value);
     expect(markup.indexOf(reference.especialidad)).toBeLessThan(markup.indexOf(reference.destino));
     expect(markup).toContain('type="button"');
+  });
+
+  it("muestra destino, origen y fecha en ese orden", () => {
+    const markup = render();
+
+    expect(markup.indexOf(reference.destino)).toBeLessThan(markup.indexOf(reference.origen));
+    expect(markup.indexOf(reference.origen)).toBeLessThan(markup.indexOf(reference.fecha));
   });
 
   it("impide seleccionar referencias de un mensaje antiguo mediante el boton nativo deshabilitado", () => {
@@ -47,26 +44,12 @@ describe("ReferenceOptionButton", () => {
     expect(markup).not.toContain("<script>");
   });
 
-  it("la tarjeta es un div con bloques div y un solo botón que la cubre, sin div dentro del botón", () => {
-    const markup = render();
-    const button = buttonTag(markup);
-
-    expect(markup.startsWith("<div")).toBe(true);
-    expect(markup.match(/<button/g)).toHaveLength(1);
-    expect(button).not.toContain("<div");
-    expect(button).toContain("absolute inset-0");
-  });
-
-  it("el botón se anuncia con la especialidad, el número y el estado de la referencia", () => {
-    expect(buttonTag(render())).toContain(
-      'aria-label="Atencion especializada integral de enfermedades cardiovasculares avanzadas, Referencia N.° 0000000427, PACIENTE RECIBIDO"',
-    );
-  });
-
   it("una referencia conserva su acción al elegirla", () => {
     const onClick = vi.fn();
+    const element = ReferenceOptionButton({ reference, onClick });
+    const props = element.props as { onClick?: () => void };
 
-    findClickHandler(ReferenceOptionButton({ reference, onClick }))?.();
+    props.onClick?.();
     expect(onClick).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,8 +1,14 @@
 import { EstadoMensajeId } from "@/lib/enums/estado-mensaje-id";
 import { TipoMensajeId } from "@/lib/enums/tipo-mensaje-id";
 import { downloadWhatsAppMediaAsDataUri } from "@/lib/whatsapp/whatsapp-media";
-import type { InboundEvent } from "@/lib/fsm/core/types";
+import type { InboundEvent, InboundMedia } from "@/lib/fsm/core/types";
+import { MAX_IMAGENES_POR_INCIDENCIA } from "@/lib/constants/limits/incidencia";
+import { MediaFailure } from "@/lib/enums/media-failure";
+import { InboundMediaKind } from "@/lib/enums/inbound-media-kind";
+import { WhatsAppMessageType } from "@/lib/enums/whatsapp-message-type";
 import { SessionState } from "@/lib/enums/session-state";
+import { SessionChannel } from "@/lib/enums/session-channel";
+import { WhatsAppDeliveryStatus } from "@/lib/enums/whatsapp-delivery-status";
 
 export type WhatsAppContact = {
   user_id: string;
@@ -54,67 +60,66 @@ export type WhatsAppWebhookPayload = {
   entry?: WhatsAppEntry[];
 };
 
+type StoredContent = {
+  content: string | undefined;
+  mediaId: string | undefined;
+};
+
+const NO_STORED_CONTENT: StoredContent = { content: undefined, mediaId: undefined };
+
+const ESTADO_POR_STATUS: Record<WhatsAppDeliveryStatus, EstadoMensajeId> = {
+  [WhatsAppDeliveryStatus.SENT]: EstadoMensajeId.ENVIADO,
+  [WhatsAppDeliveryStatus.DELIVERED]: EstadoMensajeId.ENTREGADO,
+  [WhatsAppDeliveryStatus.READ]: EstadoMensajeId.LEIDO,
+  [WhatsAppDeliveryStatus.FAILED]: EstadoMensajeId.FALLIDO,
+};
+
+const TIPO_POR_MESSAGE_TYPE: Record<WhatsAppMessageType, TipoMensajeId> = {
+  [WhatsAppMessageType.TEXT]: TipoMensajeId.TEXTO,
+  [WhatsAppMessageType.IMAGE]: TipoMensajeId.IMAGEN,
+  [WhatsAppMessageType.AUDIO]: TipoMensajeId.AUDIO,
+  [WhatsAppMessageType.DOCUMENT]: TipoMensajeId.DOCUMENTO,
+  [WhatsAppMessageType.LOCATION]: TipoMensajeId.UBICACION,
+  [WhatsAppMessageType.TEMPLATE]: TipoMensajeId.PLANTILLA,
+  [WhatsAppMessageType.INTERACTIVE]: TipoMensajeId.DESCONOCIDO,
+  [WhatsAppMessageType.SYSTEM]: TipoMensajeId.DESCONOCIDO,
+};
+
+const STORED_CONTENT_BY_TYPE: Partial<Record<WhatsAppMessageType, (message: WhatsAppMessage) => StoredContent>> = {
+  [WhatsAppMessageType.TEXT]: (message) => ({ content: message.text?.body, mediaId: undefined }),
+  [WhatsAppMessageType.IMAGE]: (message) => ({ content: message.image?.caption, mediaId: message.image?.id }),
+  [WhatsAppMessageType.AUDIO]: (message) => ({ content: undefined, mediaId: message.audio?.id }),
+  [WhatsAppMessageType.DOCUMENT]: (message) => ({ content: message.document?.filename, mediaId: message.document?.id }),
+  [WhatsAppMessageType.LOCATION]: (message) => ({
+    content:
+      message.location?.latitude !== undefined && message.location?.longitude !== undefined
+        ? `${message.location.latitude},${message.location.longitude}`
+        : undefined,
+    mediaId: undefined,
+  }),
+};
+
+async function downloadEvidence(mediaIds: string[]): Promise<InboundMedia[]> {
+  const downloaded = await Promise.all(mediaIds.slice(0, MAX_IMAGENES_POR_INCIDENCIA).map(downloadWhatsAppMediaAsDataUri));
+  const overLimit = mediaIds
+    .slice(MAX_IMAGENES_POR_INCIDENCIA)
+    .map((): InboundMedia => ({ kind: InboundMediaKind.FAILURE, failure: MediaFailure.OVER_LIMIT }));
+  return [...downloaded, ...overLimit];
+}
+
 export function mapMessageType(type: string): TipoMensajeId {
-  switch (type) {
-    case "text":
-      return TipoMensajeId.TEXTO;
-    case "image":
-      return TipoMensajeId.IMAGEN;
-    case "audio":
-      return TipoMensajeId.AUDIO;
-    case "document":
-      return TipoMensajeId.DOCUMENTO;
-    case "location":
-      return TipoMensajeId.UBICACION;
-    case "template":
-      return TipoMensajeId.PLANTILLA;
-    default:
-      return TipoMensajeId.DESCONOCIDO;
-  }
+  return Object.hasOwn(TIPO_POR_MESSAGE_TYPE, type) ? TIPO_POR_MESSAGE_TYPE[type as WhatsAppMessageType] : TipoMensajeId.DESCONOCIDO;
 }
 
-export function mapStatus(status: string): EstadoMensajeId | null {
-  switch (status) {
-    case "sent":
-      return EstadoMensajeId.ENVIADO;
-    case "delivered":
-      return EstadoMensajeId.ENTREGADO;
-    case "read":
-      return EstadoMensajeId.LEIDO;
-    case "failed":
-      return EstadoMensajeId.FALLIDO;
-    default:
-      return null;
-  }
+export function mapStatus(status: string): EstadoMensajeId | undefined {
+  return Object.hasOwn(ESTADO_POR_STATUS, status) ? ESTADO_POR_STATUS[status as WhatsAppDeliveryStatus] : undefined;
 }
 
-export function extractContentAndMedia(message: WhatsAppMessage): {
-  content: string | null;
-  mediaId: string | null;
-} {
-  switch (message.type) {
-    case "text":
-      return { content: message.text?.body ?? null, mediaId: null };
-    case "image":
-      return { content: message.image?.caption ?? null, mediaId: message.image?.id ?? null };
-    case "audio":
-      return { content: null, mediaId: message.audio?.id ?? null };
-    case "document":
-      return {
-        content: message.document?.filename ?? null,
-        mediaId: message.document?.id ?? null,
-      };
-    case "location":
-      return {
-        content:
-          message.location?.latitude !== undefined && message.location?.longitude !== undefined
-            ? `${message.location.latitude},${message.location.longitude}`
-            : null,
-        mediaId: null,
-      };
-    default:
-      return { content: null, mediaId: null };
-  }
+export function extractContentAndMedia(message: WhatsAppMessage): StoredContent {
+  const extract = Object.hasOwn(STORED_CONTENT_BY_TYPE, message.type)
+    ? STORED_CONTENT_BY_TYPE[message.type as keyof typeof STORED_CONTENT_BY_TYPE]
+    : undefined;
+  return extract ? extract(message) : NO_STORED_CONTENT;
 }
 
 export function tapReplyTo(message: WhatsAppMessage): string | undefined {
@@ -122,30 +127,38 @@ export function tapReplyTo(message: WhatsAppMessage): string | undefined {
   return tapped ? message.context?.id || undefined : undefined;
 }
 
-export async function toInboundEvent(waId: string, message: WhatsAppMessage, sessionState: string): Promise<InboundEvent | null> {
+export async function toInboundEvent(
+  waId: string,
+  message: WhatsAppMessage,
+  sessionState: string,
+  mediaIds?: string[],
+): Promise<InboundEvent | undefined> {
   if (message.type === "text") {
-    return { from: waId, type: "text", text: message.text?.body };
+    return { from: waId, type: "text", text: message.text?.body, channel: SessionChannel.WHATSAPP };
   }
 
   if (message.type === "interactive") {
     const replyTo = tapReplyTo(message);
     const context = replyTo ? { replyTo } : {};
     if (message.interactive?.button_reply) {
-      return { from: waId, type: "button", listId: message.interactive.button_reply.id, ...context };
+      return { from: waId, type: "button", listId: message.interactive.button_reply.id, ...context, channel: SessionChannel.WHATSAPP };
     }
     if (message.interactive?.list_reply) {
-      return { from: waId, type: "list", listId: message.interactive.list_reply.id, ...context };
+      return { from: waId, type: "list", listId: message.interactive.list_reply.id, ...context, channel: SessionChannel.WHATSAPP };
     }
   }
 
   if (sessionState === SessionState.INCIDENCIA_AWAITING_FOTO) {
-    if (message.type === "image" && message.image?.id) {
-      const download = await downloadWhatsAppMediaAsDataUri(message.image.id);
-      const media = "dataUri" in download ? { mediaDataUri: download.dataUri } : { mediaFailure: download.failure };
-      return { from: waId, type: "image", text: message.image.caption, ...media };
+    if (message.type === WhatsAppMessageType.IMAGE && mediaIds && mediaIds.length > 1) {
+      return { from: waId, type: "image", media: await downloadEvidence(mediaIds), channel: SessionChannel.WHATSAPP };
     }
-    if (message.type === "document" && message.document?.id) return { from: waId, type: "document" };
+    if (message.type === WhatsAppMessageType.IMAGE && message.image?.id) {
+      const download = await downloadWhatsAppMediaAsDataUri(message.image.id);
+      const media = download.kind === InboundMediaKind.DATA ? { mediaDataUri: download.dataUri } : { mediaFailure: download.failure };
+      return { from: waId, type: "image", text: message.image.caption, ...media, channel: SessionChannel.WHATSAPP };
+    }
+    if (message.type === "document" && message.document?.id) return { from: waId, type: "document", channel: SessionChannel.WHATSAPP };
   }
 
-  return null;
+  return undefined;
 }

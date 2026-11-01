@@ -6,9 +6,8 @@ import { buildMenuEffect } from "@/lib/fsm/routing/flow-entry";
 import { handleMainMenuIntentPending } from "@/lib/fsm/routing/main-menu";
 import { oosMessage } from "@/lib/fsm/flows/out-of-scope/out-of-scope";
 import { OOS_MESSAGES } from "@/lib/constants/textos/fuera-de-alcance";
-import { OUT_OF_SCOPE_REQUEST_TEXT } from "@/lib/constants/textos/menu";
+import { OUT_OF_SCOPE_REQUEST_TEXT, SERVICE_DISABLED_TEXT } from "@/lib/constants/textos/menu";
 import { INSTITUTIONAL_WARNING_TEXT, RESPECT_REMINDER_TEXT } from "@/lib/constants/textos/seguridad";
-import { IncidenciaService } from "@/lib/services/incidencia-service";
 import type { HandlerResult, InboundEvent, QueryResultEvent, SendEffect, Session } from "@/lib/fsm/core/types";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { MenuChoice } from "@/lib/enums/menu-choice";
@@ -19,8 +18,8 @@ import { InternalEventType } from "@/lib/enums/internal-event-type";
 const FROM = "sandbox-incidencias-off";
 const NOW = Date.parse("2026-10-11T15:00:00Z");
 
-const text = (value: string): InboundEvent => ({ from: FROM, type: "text", text: value });
-const tap = (id: string): InboundEvent => ({ from: FROM, type: "list", listId: id });
+const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
+const tap = (id: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "list", listId: id });
 const menu = (slots: Session["slots"] = {}): Session => ({ state: "main_menu", slots, counters: {} });
 const sessionAt = (state: string, slots: Session["slots"] = {}, idleMs = 0): Session => ({
   state: state as Session["state"],
@@ -31,7 +30,7 @@ const sessionAt = (state: string, slots: Session["slots"] = {}, idleMs = 0): Ses
 
 const sent = (result: HandlerResult): SendEffect[] => result.effects.filter((effect): effect is SendEffect => !isQueryEffect(effect));
 const queries = (result: HandlerResult) => result.effects.filter(isQueryEffect);
-const NOTICE = new IncidenciaService().disabledReply();
+const NOTICE = SERVICE_DISABLED_TEXT;
 const CITA_AND_REFERENCIA = ["agendar_cita", "consultar_referencia"];
 
 const QR = "Hola quiero presentar una incidencia HOSPITAL NACIONAL DOS DE MAYO - CODIGO-IPRESS 6206";
@@ -58,7 +57,7 @@ describe("with INCIDENCIAS_ENABLED off", () => {
       expect(list).toMatchObject({ kind: "send_interactive_list" });
       expect(list.kind === "send_interactive_list" && list.rows).toEqual([
         { id: "agendar_cita", title: "Agendar una cita médica" },
-        { id: "consultar_referencia", title: "Consultar Referencias" },
+        { id: "consultar_referencia", title: "Cita con referencia" },
       ]);
     });
 
@@ -159,6 +158,7 @@ describe("with INCIDENCIAS_ENABLED off", () => {
 
   describe("the AI", () => {
     const aiSays = (intent: string): QueryResultEvent => ({
+      channel: "whatsapp",
       from: FROM,
       type: InternalEventType.QUERY_RESULT,
       queryKind: "analyze_main_menu_intent",
@@ -237,6 +237,7 @@ describe("with INCIDENCIAS_ENABLED off", () => {
 
     it("also for a query result that arrives after the flag was turned off", () => {
       const result = handle(sessionAt("incidencia_submit_pending"), {
+        channel: "whatsapp",
         from: FROM,
         type: InternalEventType.QUERY_RESULT,
         queryKind: "incidencia_register",
@@ -264,6 +265,7 @@ describe("with INCIDENCIAS_ENABLED off", () => {
     it("the out-of-scope request names only the citas and the referencias", () => {
       const [reply] = sent(
         handleMainMenuIntentPending(sessionAt("main_menu_intent_pending"), {
+          channel: "whatsapp",
           from: FROM,
           type: InternalEventType.QUERY_RESULT,
           queryKind: "analyze_main_menu_intent",
@@ -273,7 +275,7 @@ describe("with INCIDENCIAS_ENABLED off", () => {
 
       expect(reply).toEqual({
         kind: "send_text",
-        text: "Solo puedo ayudarte a agendar una cita médica o a consultar una referencia. Elige una opción:",
+        text: "Solo puedo ayudarte a agendar una cita médica o una cita con referencia. Elige una opción:",
       });
     });
 
@@ -330,6 +332,7 @@ describe("with INCIDENCIAS_ENABLED on, nothing changes", () => {
 
   it("the out-of-scope request from the AI names the three services", () => {
     const result = handleMainMenuIntentPending(sessionAt("main_menu_intent_pending"), {
+      channel: "whatsapp",
       from: FROM,
       type: InternalEventType.QUERY_RESULT,
       queryKind: "analyze_main_menu_intent",

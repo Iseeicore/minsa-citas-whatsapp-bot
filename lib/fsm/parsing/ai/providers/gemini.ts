@@ -3,8 +3,7 @@ import type { JsonSchema, LlmClient, LlmJsonOutcome } from "@/lib/fsm/parsing/ai
 import { LlmFailure } from "@/lib/enums/llm-failure";
 import { isString } from "@/lib/utils/type-guards";
 import { REQUEST_TIMEOUT_MS } from "@/lib/constants/limits/ai";
-
-const DEFAULT_MODEL = "gemini-3.6-flash";
+import { findGoogleAiBaseUrl, findGoogleAiModel, findGoogleClientApi } from "@/lib/config/integrations";
 
 export type GeminiGenerateContentBody = {
   candidates?: Array<{
@@ -22,8 +21,11 @@ export type GeminiJsonRequest = {
 export type GeminiJsonOutcome = LlmJsonOutcome;
 
 export async function requestGeminiJson(request: GeminiJsonRequest): Promise<GeminiJsonOutcome> {
-  const model = process.env.GOOGLE_AI_MODEL || DEFAULT_MODEL;
-  const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
+  const model = findGoogleAiModel();
+  if (model === undefined) return { ok: false, failure: LlmFailure.MODEL_NOT_CONFIGURED };
+  const baseUrl = findGoogleAiBaseUrl();
+  if (baseUrl === undefined) return { ok: false, failure: LlmFailure.BASE_URL_NOT_CONFIGURED };
+  const url = `${baseUrl}/models/${model}:generateContent`;
 
   const body = JSON.stringify({
     system_instruction: { parts: [{ text: request.systemPrompt }] },
@@ -38,7 +40,7 @@ export async function requestGeminiJson(request: GeminiJsonRequest): Promise<Gem
   try {
     response = await timedFetch("gemini", request.operation, url, {
       method: "POST",
-      headers: { "Content-Type": "application/json", "x-goog-api-key": process.env.GOOGLE_CLIENT_API ?? "" },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": findGoogleClientApi() ?? "" },
       body,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });

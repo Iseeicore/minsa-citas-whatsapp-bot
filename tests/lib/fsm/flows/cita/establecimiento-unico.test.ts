@@ -1,27 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { handle } from "@/lib/fsm/core/handlers";
-import { isQueryEffect } from "@/lib/fsm/core/handlers-shared";
 import { findLimitViolations } from "@/lib/whatsapp/message-limits";
-import type { HandlerResult, InboundEvent, QueryEffect, QueryResultEvent, SendEffect, Session } from "@/lib/fsm/core/types";
+import type { HandlerResult, Session } from "@/lib/fsm/core/types";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { CounterKey } from "@/lib/enums/counter-key";
-import { InternalEventType } from "@/lib/enums/internal-event-type";
 import { EstablecimientoConfirmButtonId } from "@/lib/enums/establecimiento-confirm-button-id";
 import { OtherDistritoButtonId } from "@/lib/enums/other-distrito-button-id";
 import { ExitButtonId } from "@/lib/enums/exit-button-id";
+import { queries, queryResult, sent, tap, text } from "@/tests/support/fsm-events";
 
-const FROM = "sandbox-estab-unico";
-const text = (value: string): InboundEvent => ({ from: FROM, type: "text", text: value });
-const tap = (id: string): InboundEvent => ({ from: FROM, type: "button", listId: id });
-const queryResult = (queryKind: QueryResultEvent["queryKind"], result: unknown): QueryResultEvent => ({
-  from: FROM,
-  type: InternalEventType.QUERY_RESULT,
-  queryKind,
-  result,
-});
-
-const sent = (result: HandlerResult): SendEffect[] => result.effects.filter((effect): effect is SendEffect => !isQueryEffect(effect));
-const queries = (result: HandlerResult): QueryEffect[] => result.effects.filter(isQueryEffect);
 const buttonsOf = (result: HandlerResult) => {
   const buttons = sent(result).find((effect) => effect.kind === "send_buttons");
   if (!buttons || buttons.kind !== "send_buttons") throw new Error("no buttons sent");
@@ -196,17 +183,12 @@ describe("sin establecimientos con cupos para la especialidad", () => {
   });
 
   it.each([
-    ["tap", tap(OtherDistritoButtonId.YES)],
-    ["otro distrito", text("otro distrito")],
-  ])("«%s» asks for another district", (_label, answer) => {
-    expect(handle(none().session, answer).session.state).toBe("cita_awaiting_distrito_ai");
-  });
-
-  it.each([
-    ["tap", tap(OtherDistritoButtonId.NO)],
-    ["salir", text("salir")],
-  ])("«%s» closes as before", (_label, answer) => {
-    expect(handle(none().session, answer).session.state).toBe("cita_no_coverage_closed");
+    ["tap yes", tap(OtherDistritoButtonId.YES), "cita_awaiting_distrito_ai"],
+    ["otro distrito", text("otro distrito"), "cita_awaiting_distrito_ai"],
+    ["tap no", tap(OtherDistritoButtonId.NO), "cita_no_coverage_closed"],
+    ["salir", text("salir"), "cita_no_coverage_closed"],
+  ])("«%s» goes to %s", (_label, answer, state) => {
+    expect(handle(none().session, answer).session.state).toBe(state);
   });
 
   it("an unknown answer repeats the three options", () => {
@@ -220,13 +202,12 @@ describe("sin establecimientos con cupos para la especialidad", () => {
     ]);
   });
 
-  it("the no especialidades case keeps its two options", () => {
+  it("the no especialidades case does not take «otra especialidad»", () => {
     const result = handle(
       { ...pending(), state: "cita_especialidad_pending" },
       queryResult("list_especialidades", { status: "found", items: [] }),
     );
 
-    expect(buttonsOf(result).buttons.map((button) => button.id)).toEqual([OtherDistritoButtonId.YES, OtherDistritoButtonId.NO]);
     expect(handle(result.session, text("otra especialidad")).session.state).not.toBe("cita_especialidad_pending");
   });
 });

@@ -1,22 +1,34 @@
-import { graphMessagesPath } from "@/lib/whatsapp/graph-api";
-import { graphClient, graphNetworkError } from "@/lib/whatsapp/graph-client";
-import { GraphResultStatus } from "@/lib/enums/graph-result-status";
-import type { GraphResult, GraphSendMessageResponse } from "@/lib/types/graph-api.types";
+import { findGraphMessagesTarget } from "@/lib/whatsapp/graph-api";
+import { GraphTargetStatus } from "@/lib/enums/graph-target-status";
+import { GraphPostStatus } from "@/lib/enums/graph-post-status";
+import { WhatsAppSendOperation } from "@/lib/enums/whatsapp-send-operation";
 import { ACTOR_SISTEMA_BOT } from "@/lib/db/actor";
 import { recordOutboundMessage } from "@/lib/inbox/repository";
-import type { SendEffect } from "@/lib/fsm/core/types";
+import type { ChannelSendEffect, SendEffect, SendOutcome } from "@/lib/fsm/core/types";
 import { SendType } from "@/lib/enums/send-type";
+import { SendOutcomeKind } from "@/lib/enums/send-outcome-kind";
 import { logger } from "@/lib/observability/logger";
+import { timedFetch } from "@/lib/observability/http";
 import { tail } from "@/lib/observability/mask";
 import { LIST_OPEN_BUTTON_TEXT } from "@/lib/constants/textos/comunes";
 import { findLimitViolations } from "@/lib/whatsapp/message-limits";
 import { toNumberedTextEffect } from "@/lib/whatsapp/message-fallback";
+import { parseJsonOr } from "@/lib/utils/safe-json";
 import { isRecord } from "@/lib/utils/type-guards";
 import { readNumber, readString } from "@/lib/utils/record-readers";
-import { HTTP_BAD_REQUEST } from "@/lib/constants/http-status";
+import { HttpStatus } from "@/lib/enums/http-status";
 import { whatsappListRows } from "@/lib/utils/whatsapp-list-rows";
+import { toWhatsAppEffects } from "@/lib/whatsapp/consent-effects";
 
-function buildGraphBody(waId: string, effect: SendEffect): Record<string, unknown> {
+export type GraphPost = { status: GraphPostStatus.ANSWERED; response: Response } | { status: GraphPostStatus.NOT_CONFIGURED };
+
+const FAILED: SendOutcome = { kind: SendOutcomeKind.FAILED };
+
+function toRejectedOutcome(response: Response): SendOutcome {
+  return { kind: SendOutcomeKind.REJECTED, status: response.status };
+}
+
+function buildGraphBody(waId: string, effect: ChannelSendEffect): Record<string, unknown> {
   const base = {
     messaging_product: "whatsapp",
     recipient_type: "individual",
@@ -81,51 +93,74 @@ function buildGraphBody(waId: string, effect: SendEffect): Record<string, unknow
   }
 }
 
-function withinLimits(waId: string, effect: SendEffect): SendEffect {
+function withinLimits(waId: string, effect: ChannelSendEffect): ChannelSendEffect {
   const violations = findLimitViolations(effect);
   if (violations.length === 0) return effect;
   logger.warn("outbound.limit_violation", { waId: tail(waId), kind: effect.kind, violations });
   return toNumberedTextEffect(effect);
 }
 
-type GraphSendResult = GraphResult<GraphSendMessageResponse>;
-type GraphSendFailure = Extract<GraphSendResult, { status: GraphResultStatus.ERROR }>;
-
-function postEffect(waId: string, effect: SendEffect): Promise<GraphSendResult> {
-  return graphClient.post<GraphSendMessageResponse>(graphMessagesPath(), buildGraphBody(waId, effect));
-}
-
-export async function sendWhatsAppEffect(waId: string, effect: SendEffect): Promise<GraphSendResult> {
-  return postEffect(waId, withinLimits(waId, effect));
-}
-
-function logFailure(waId: string, effect: SendEffect, failure: GraphSendFailure): void {
-  const networkError = graphNetworkError(failure);
-  if (networkError) {
-    logger.error("whatsapp.send_failed", { operation: "send_effect", waId: tail(waId), error: networkError });
-    return;
-  }
-  const error = isRecord(failure.error) && isRecord(failure.error.error) ? failure.error.error : {};
-  logger.error("outbound.rejected", {
-    waId: tail(waId),
-    kind: effect.kind,
-    status: failure.httpStatus,
-    errorCodeNumber: readNumber(error, "code"),
-    errorMessage: readString(error, "message"),
+async function postGraphMessage(body: Record<string, unknown>): Promise<GraphPost> {
+  const target = findGraphMessagesTarget();
+  if (target.status === GraphTargetStatus.MISSING_VARIABLE) return { status: GraphPostStatus.NOT_CONFIGURED };
+  const response = await timedFetch("meta", "messages", target.url, {
+    method: "POST",
+    headers: { ...target.headers, "Content-Type": "application/json" },
+    body: JSON.stringify(body),
   });
+  return { status: GraphPostStatus.ANSWERED, response };
 }
 
-async function recordDelivered(conversationId: string | null, text: string, response: GraphSendMessageResponse): Promise<string | null> {
-  const waMessageId = response.messages?.[0]?.id ?? null;
-  if (conversationId !== null) await recordOutboundMessage(conversationId, text, waMessageId, ACTOR_SISTEMA_BOT);
-  return waMessageId;
+async function trySend(waId: string, effect: ChannelSendEffect): Promise<Response | undefined> {
+  try {
+    const post = await postGraphMessage(buildGraphBody(waId, effect));
+    return post.status === GraphPostStatus.ANSWERED ? post.response : undefined;
+  } catch (err) {
+    logger.error("whatsapp.send_failed", { operation: WhatsAppSendOperation.SEND_EFFECT, waId: tail(waId), error: err });
+    return undefined;
+  }
 }
 
-export async function sendCtaUrlMessage(
-  waId: string,
-  params: { bodyText: string; buttonText: string; url: string },
-): Promise<GraphSendResult> {
-  return graphClient.post<GraphSendMessageResponse>(graphMessagesPath(), {
+async function readGraphError(response: Response): Promise<Record<string, unknown>> {
+  let raw: string;
+  try {
+    raw = await response.text();
+  } catch (error) {
+    return { status: response.status, bodyError: error };
+  }
+  const body = parseJsonOr(raw, undefined);
+  const error = isRecord(body) && isRecord(body.error) ? body.error : undefined;
+  if (error === undefined) return { status: response.status };
+  return { status: response.status, errorCodeNumber: readNumber(error, "code"), errorMessage: readString(error, "message") };
+}
+
+async function logRejection(waId: string, effect: ChannelSendEffect, response: Response): Promise<void> {
+  logger.error("outbound.rejected", { waId: tail(waId), kind: effect.kind, ...(await readGraphError(response)) });
+}
+
+async function readSentMessageId(response: Response): Promise<string | undefined> {
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch (error) {
+    logger.warn("whatsapp.sent_without_id", { reason: "unreadable_body", error });
+    return undefined;
+  }
+  const messages = isRecord(body) && Array.isArray(body.messages) ? body.messages : [];
+  const first: unknown = messages[0];
+  const messageId = isRecord(first) ? readString(first, "id") : undefined;
+  if (messageId === undefined) logger.warn("whatsapp.sent_without_id", { reason: "missing_id" });
+  return messageId;
+}
+
+async function recordDelivered(conversationId: string | undefined, text: string, response: Response): Promise<SendOutcome> {
+  const messageId = await readSentMessageId(response);
+  if (conversationId !== undefined) await recordOutboundMessage(conversationId, text, messageId ?? null, ACTOR_SISTEMA_BOT);
+  return messageId === undefined ? { kind: SendOutcomeKind.SENT_NO_ID } : { kind: SendOutcomeKind.SENT, messageId };
+}
+
+function sendCtaUrlMessage(waId: string, params: { bodyText: string; buttonText: string; url: string }): Promise<GraphPost> {
+  return postGraphMessage({
     messaging_product: "whatsapp",
     recipient_type: "individual",
     recipient: waId,
@@ -141,49 +176,86 @@ export async function sendCtaUrlMessage(
   });
 }
 
-export async function sendTypingIndicator(inboundMessageId: string): Promise<void> {
-  const result = await graphClient.post(graphMessagesPath(), {
-    messaging_product: "whatsapp",
-    status: "read",
-    message_id: inboundMessageId,
-    typing_indicator: { type: "text" },
-  });
-  const error = graphNetworkError(result);
-  if (error) logger.warn("whatsapp.typing_failed", { error });
-}
-
-export async function sendAndRecordEffect(conversationId: string | null, waId: string, effect: SendEffect): Promise<string | null> {
+async function sendAndRecordMessage(conversationId: string | undefined, waId: string, effect: ChannelSendEffect): Promise<SendOutcome> {
   const outbound = withinLimits(waId, effect);
-  const result = await postEffect(waId, outbound);
-  if (result.status === GraphResultStatus.DATA) return recordDelivered(conversationId, outbound.text, result.data);
+  const response = await trySend(waId, outbound);
+  if (!response) return FAILED;
+  if (response.ok) return recordDelivered(conversationId, outbound.text, response);
 
-  logFailure(waId, outbound, result);
-  if (outbound.kind === SendType.TEXT || result.httpStatus !== HTTP_BAD_REQUEST) return null;
+  await logRejection(waId, outbound, response);
+  if (outbound.kind === SendType.TEXT || response.status !== HttpStatus.BAD_REQUEST) return toRejectedOutcome(response);
 
   const fallback = toNumberedTextEffect(outbound);
-  const retry = await postEffect(waId, fallback);
-  if (retry.status === GraphResultStatus.DATA) return recordDelivered(conversationId, fallback.text, retry.data);
-  logFailure(waId, fallback, retry);
-  return null;
+  const retry = await trySend(waId, fallback);
+  if (!retry) return FAILED;
+  if (!retry.ok) {
+    await logRejection(waId, fallback, retry);
+    return toRejectedOutcome(retry);
+  }
+  return recordDelivered(conversationId, fallback.text, retry);
+}
+
+export async function sendWhatsAppEffect(waId: string, effect: ChannelSendEffect): Promise<GraphPost> {
+  return postGraphMessage(buildGraphBody(waId, withinLimits(waId, effect)));
+}
+
+export async function logSendFailure(operation: WhatsAppSendOperation, waId: string, response: Response): Promise<void> {
+  logger.error("whatsapp.send_failed", { operation, waId: tail(waId), ...(await readGraphError(response)) });
+}
+
+export async function sendTypingIndicator(inboundMessageId: string): Promise<void> {
+  let post: GraphPost;
+  try {
+    post = await postGraphMessage({
+      messaging_product: "whatsapp",
+      status: "read",
+      message_id: inboundMessageId,
+      typing_indicator: { type: "text" },
+    });
+  } catch (error) {
+    logger.warn("whatsapp.typing_failed", { error });
+    return;
+  }
+  if (post.status === GraphPostStatus.ANSWERED && !post.response.ok)
+    logger.warn("whatsapp.typing_failed", await readGraphError(post.response));
+}
+
+export async function sendAndRecordEffect(conversationId: string | undefined, waId: string, effect: SendEffect): Promise<SendOutcome> {
+  const messages = toWhatsAppEffects(effect);
+  for (const leading of messages.slice(0, -1)) await sendAndRecordMessage(conversationId, waId, leading);
+  return sendAndRecordMessage(conversationId, waId, messages[messages.length - 1]);
 }
 
 export async function sendAndRecordCtaUrl(
-  conversationId: string | null,
+  conversationId: string | undefined,
   waId: string,
   params: { bodyText: string; buttonText: string; url: string },
-): Promise<void> {
-  const result = await sendCtaUrlMessage(waId, params);
-  if (result.status === GraphResultStatus.ERROR) {
-    const error = graphNetworkError(result);
-    logger.error(
-      "whatsapp.send_failed",
-      error
-        ? { operation: "send_cta_url", waId: tail(waId), error }
-        : { operation: "send_cta_url", waId: tail(waId), status: result.httpStatus, response: JSON.stringify(result.error) },
-    );
-    return;
+): Promise<SendOutcome> {
+  let post: GraphPost;
+  try {
+    post = await sendCtaUrlMessage(waId, params);
+  } catch (err) {
+    logger.error("whatsapp.send_failed", { operation: WhatsAppSendOperation.SEND_CTA_URL, waId: tail(waId), error: err });
+    return FAILED;
+  }
+  if (post.status === GraphPostStatus.NOT_CONFIGURED) return FAILED;
+
+  const { response } = post;
+  if (!response.ok) {
+    await logSendFailure(WhatsAppSendOperation.SEND_CTA_URL, waId, response);
+    return toRejectedOutcome(response);
   }
 
-  if (conversationId === null) return;
-  await recordOutboundMessage(conversationId, params.bodyText, result.data.messages?.[0]?.id ?? null, ACTOR_SISTEMA_BOT);
+  return recordDelivered(conversationId, params.bodyText, response);
+}
+
+export async function sendOperatorText(waId: string, text: string): Promise<SendOutcome> {
+  const effect: ChannelSendEffect = { kind: SendType.TEXT, text };
+  const response = await trySend(waId, effect);
+  if (!response) return FAILED;
+  if (!response.ok) {
+    await logRejection(waId, effect, response);
+    return toRejectedOutcome(response);
+  }
+  return recordDelivered(undefined, text, response);
 }

@@ -198,6 +198,15 @@ COMMENT ON COLUMN catalogo.tipo_mensaje.usuario_creacion IS 'Quién creó la fil
 COMMENT ON COLUMN catalogo.tipo_mensaje.fecha_modificacion IS 'Fecha y hora (UTC) de la última modificación. La llena un disparador.';
 COMMENT ON COLUMN catalogo.tipo_mensaje.usuario_modificacion IS 'Quién hizo la última modificación, con el mismo formato que usuario_creacion. La llena un disparador.';
 COMMENT ON TABLE catalogo.tipo_mensaje IS 'Tipo de contenido de un mensaje (texto, imagen, audio, documento, ubicación, plantilla).';
+COMMENT ON COLUMN chatbot.aceptacion_terminos.id IS 'Identificador único de la fila: UUID versión 4, generado por la base con gen_random_uuid().';
+COMMENT ON COLUMN chatbot.aceptacion_terminos.wa_id IS 'Id del chat que aceptó: el número de WhatsApp o el identificador de la conversación del Chat-bot web. No tiene llave foránea hacia usuario porque la aceptación puede ocurrir antes de que exista el usuario.';
+COMMENT ON COLUMN chatbot.aceptacion_terminos.canal_origen_id IS 'Canal por el que se aceptó (WhatsApp o web).';
+COMMENT ON COLUMN chatbot.aceptacion_terminos.version IS 'Versión del texto de los términos y condiciones que se mostró y se aceptó, por ejemplo 2026-10-29.';
+COMMENT ON COLUMN chatbot.aceptacion_terminos.aceptado_en IS 'Fecha y hora (UTC) en que la persona aceptó los términos y condiciones.';
+COMMENT ON TABLE chatbot.aceptacion_terminos IS 'Registro de cada vez que una persona aceptó los términos y condiciones antes de agendar una cita médica en el chatbot. Guarda el chat, el canal, la versión del texto aceptado y el momento. Es de solo inserción: no se modifica ni se borra.
+
+Relaciones:
+- canal_origen_id → catalogo.canal_origen: Garantiza que el canal sea uno del catálogo. Sirve para saber por qué canal se aceptaron los términos.';
 COMMENT ON COLUMN chatbot.archivo_recibido.id IS 'Identificador único de la fila: UUID versión 4, generado por la base con gen_random_uuid().';
 COMMENT ON COLUMN chatbot.archivo_recibido.solicitud_carga_id IS 'Solicitud de carga con la que se subió el archivo.';
 COMMENT ON COLUMN chatbot.archivo_recibido.nombre_original IS 'Nombre que tenía el archivo en el dispositivo del ciudadano. Es un dato informativo y puede venir vacío.';
@@ -221,11 +230,21 @@ Relaciones:
 - estado_archivo_id → catalogo.estado_archivo: Garantiza que el estado del archivo sea uno del catálogo. Sirve para distinguir lo recibido de lo verificado.
 - evidencia_id → chatbot.evidencia: Enlaza el archivo verificado con su evidencia definitiva. Sirve para rastrear de qué subida salió cada evidencia.
 - solicitud_carga_id → chatbot.solicitud_carga: Cada archivo llegó por una solicitud de carga. Sirve para contar y listar los archivos de una solicitud.';
-COMMENT ON COLUMN chatbot.contador_codigo_incidencia.anio IS 'Año del código (zona America/Lima), de cuatro dígitos. Es la clave: hay una fila por año.';
-COMMENT ON COLUMN chatbot.contador_codigo_incidencia.ultimo IS 'Último correlativo entregado ese año. El próximo código usa este valor más uno. Solo puede subir.';
-COMMENT ON COLUMN chatbot.contador_codigo_incidencia.fecha_creacion IS 'Fecha y hora (UTC) en que se creó la fila del año, es decir, cuando llegó la primera incidencia de ese año.';
-COMMENT ON COLUMN chatbot.contador_codigo_incidencia.fecha_modificacion IS 'Fecha y hora (UTC) del último código entregado ese año. La llena un disparador.';
-COMMENT ON TABLE chatbot.contador_codigo_incidencia IS 'Último correlativo usado en cada año para el código de las incidencias. Una fila por año, que la base incrementa dentro de la misma transacción de la inserción: si la transacción se revierte el número no se gasta y dos inserciones simultáneas esperan su turno. Solo avanza y nunca se borra.';
+COMMENT ON COLUMN chatbot.consulta_incidencia_intento.id IS 'Identificador único de la fila: UUID versión 4, generado por la base con gen_random_uuid().';
+COMMENT ON COLUMN chatbot.consulta_incidencia_intento.identificador IS 'Id del chat que consultó, puesto por el servidor y nunca por el cliente: el identificador de WhatsApp (BSUID) o el de la conversación del Chat-bot web. No tiene llave foránea hacia usuario porque en el Chat-bot web no hay usuario. Es lo único que cambia: pasa al identificador nuevo cuando WhatsApp se lo cambia a la persona.';
+COMMENT ON COLUMN chatbot.consulta_incidencia_intento.canal_origen_id IS 'Canal por el que se consultó (WhatsApp o web).';
+COMMENT ON COLUMN chatbot.consulta_incidencia_intento.resultado IS 'Cómo terminó la consulta: encontrada, no_encontrada, error (falló la búsqueda en la base) o reintentos_agotados (la persona agotó los reintentos de un paso antes de llegar a la búsqueda). Todas cuentan para el tope del día.';
+COMMENT ON COLUMN chatbot.consulta_incidencia_intento.fecha_creacion IS 'Fecha y hora (UTC) de la consulta, con el reloj de la base. El tope cuenta las consultas desde la medianoche de Lima (America/Lima).';
+COMMENT ON TABLE chatbot.consulta_incidencia_intento IS 'Registro de cada consulta del estado de una incidencia que hace una persona en el chatbot. Sirve para limitar cuántas consultas puede hacer por día (día de Lima), también las que no encontraron nada o fallaron. Es de solo inserción: no se modifica ni se borra, salvo el identificador, que sigue a la persona cuando WhatsApp le cambia el suyo.
+
+Relaciones:
+- canal_origen_id → catalogo.canal_origen: Garantiza que el canal sea uno del catálogo. Sirve para saber por qué canal se hizo la consulta.';
+COMMENT ON COLUMN chatbot.contador_codigo_incidencia.anio IS 'Año del código (zona America/Lima), de cuatro dígitos. Junto con la serie es la clave: hay una fila por año y serie.';
+COMMENT ON COLUMN chatbot.contador_codigo_incidencia.ultimo IS 'Último correlativo entregado ese año en esa serie. El próximo código usa este valor más uno. Solo puede subir.';
+COMMENT ON COLUMN chatbot.contador_codigo_incidencia.fecha_creacion IS 'Fecha y hora (UTC) en que se creó la fila del año y la serie, es decir, cuando llegó la primera incidencia de esa serie ese año.';
+COMMENT ON COLUMN chatbot.contador_codigo_incidencia.fecha_modificacion IS 'Fecha y hora (UTC) del último código entregado ese año en esa serie. La llena un disparador.';
+COMMENT ON COLUMN chatbot.contador_codigo_incidencia.serie IS 'Serie del código: N para las incidencias identificadas (MINSA-AAAA-NNNNNN) y A para las anónimas (MINSA-AAAA-A-NNNNNN). Cada serie lleva su propio correlativo. No cambia.';
+COMMENT ON TABLE chatbot.contador_codigo_incidencia IS 'Último correlativo usado en cada año y cada serie para el código de las incidencias. Una fila por año y serie (N para las identificadas, A para las anónimas), que la base incrementa dentro de la misma transacción de la inserción: si la transacción se revierte el número no se gasta y dos inserciones simultáneas esperan su turno. Solo avanza y nunca se borra.';
 COMMENT ON COLUMN chatbot.evidencia.id IS 'Identificador único de la fila: UUID versión 4, generado por la base con gen_random_uuid().';
 COMMENT ON COLUMN chatbot.evidencia.incidencia_paciente_id IS 'Reporte al que pertenece la evidencia.';
 COMMENT ON COLUMN chatbot.evidencia.mensaje_id IS 'Mensaje de WhatsApp del que vino el archivo. Opcional.';
@@ -280,7 +299,7 @@ COMMENT ON COLUMN chatbot.incidencia_paciente.canal_origen_id IS 'Canal por el q
 COMMENT ON COLUMN chatbot.incidencia_paciente.usuario_id IS 'Usuario que presentó el reporte.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.mensaje_id IS 'Mensaje del chat del que nació el reporte. Opcional.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.wa_id IS 'Id del chat (dato de Meta). Copia del usuario para filtrar sin unir tablas y para enlazar el reporte con el chat.';
-COMMENT ON COLUMN chatbot.incidencia_paciente.es_anonimo IS 'Verdadero si el paciente eligió no dar su DNI ni su nombre. El id del chat se guarda igual.';
+COMMENT ON COLUMN chatbot.incidencia_paciente.es_anonimo IS 'Verdadero si el paciente eligió no dar su DNI ni su nombre. El id del chat se guarda igual. No cambia después de registrar el caso y decide la serie de su código (A si es anónima).';
 COMMENT ON COLUMN chatbot.incidencia_paciente.dni_reclamante IS 'DNI del paciente al momento de presentar el reporte (foto fija: no cambia si el usuario se actualiza después). Nulo si es anónimo.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.nombre_reclamante IS 'Nombre del paciente al momento de presentar el reporte. Nulo si es anónimo.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.descripcion IS 'Relato del paciente. Es el texto que analiza la IA. No se puede modificar.';
@@ -308,7 +327,7 @@ COMMENT ON COLUMN chatbot.incidencia_paciente.fecha_creacion IS 'Fecha y hora (U
 COMMENT ON COLUMN chatbot.incidencia_paciente.usuario_creacion IS 'Quién creó la fila, con el formato tipo:detalle (por ejemplo ciudadano:{waId} o sistema:bot). La llena un disparador con el actor que declaró la aplicación o, si no declaró, con el rol de la base.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.fecha_modificacion IS 'Fecha y hora (UTC) de la última modificación. La llena un disparador.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.usuario_modificacion IS 'Quién hizo la última modificación, con el mismo formato que usuario_creacion. La llena un disparador.';
-COMMENT ON COLUMN chatbot.incidencia_paciente.codigo IS 'Código legible del caso, con el formato MINSA-AAAA-NNNNNN: AAAA es el año de llegada (zona America/Lima) y NNNNNN el correlativo de ese año, que reinicia cada año. Es único y sirve para nombrar el caso por teléfono o en un oficio. Lo genera la base al insertar (lo que se envíe se descarta) y no se puede modificar; las incidencias anteriores a su creación lo recibieron en orden de llegada.';
+COMMENT ON COLUMN chatbot.incidencia_paciente.codigo IS 'Código legible del caso, con el formato MINSA-AAAA-NNNNNN si la incidencia es identificada y MINSA-AAAA-A-NNNNNN si es anónima: AAAA es el año de llegada (zona America/Lima) y NNNNNN el correlativo de ese año en su serie, de 6 dígitos o más, que reinicia cada año. Las dos series llevan contadores separados. La serie A solo la lleva una incidencia anónima; las anónimas anteriores a la serie conservan su código sin la A. Es único y sirve para nombrar el caso por teléfono o en un oficio. Lo genera la base al insertar (lo que se envíe se descarta) y no se puede modificar; las incidencias anteriores a su creación lo recibieron en orden de llegada.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.establecimiento_id IS 'Establecimiento de salud donde ocurrió el hecho (dato de origen). Opcional. Una vez asignado no se puede cambiar; solo la carga de datos de la migración puede completarlo cuando estaba vacío.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.area_destino_id IS 'Área a la que se derivó o se asignó el caso. La base la asigna sola: la de OTRANS cuando la categoría es sensible y existe una única área que las recibe, y la del establecimiento de origen cuando un caso no sensible (queja, reclamo u otro) se clasifica sin destino o se corrige de sensible a no sensible mientras no se gestiona. Solo se reasigna mientras el caso está CLASIFICADO o DERIVADO, y un caso sensible solo puede estar en un área que reciba casos sensibles.';
 COMMENT ON COLUMN chatbot.incidencia_paciente.derivado_en IS 'Fecha y hora (UTC) en que el caso pasó a DERIVADO (o se reasignó su área). La llena la base.';
@@ -467,6 +486,7 @@ COMMENT ON COLUMN gestion.usuario_interno.fecha_creacion IS 'Fecha y hora (UTC) 
 COMMENT ON COLUMN gestion.usuario_interno.usuario_creacion IS 'Quién creó la fila, con el formato tipo:detalle (por ejemplo ciudadano:{waId} o sistema:bot). La llena un disparador con el actor que declaró la aplicación o, si no declaró, con el rol de la base.';
 COMMENT ON COLUMN gestion.usuario_interno.fecha_modificacion IS 'Fecha y hora (UTC) de la última modificación. La llena un disparador.';
 COMMENT ON COLUMN gestion.usuario_interno.usuario_modificacion IS 'Quién hizo la última modificación, con el mismo formato que usuario_creacion. La llena un disparador.';
+COMMENT ON COLUMN gestion.usuario_interno.clave_cambiada_en IS 'Fecha y hora (UTC) en que el usuario cambió su clave por última vez. Nula mientras no la haya cambiado: el usuario nace sin cambiarla (también el administrador creado con gestion.crear_administrador) y debe cambiarla al iniciar sesión.';
 COMMENT ON TABLE gestion.usuario_interno IS 'Persona de la institución que gestiona los casos. Es distinta del usuario de WhatsApp. Inicia sesión con su correo y su clave: de la clave solo se guarda su huella Argon2id. Nunca se borra: se desactiva, y al desactivarla o cambiarle el área se cierran todas sus sesiones. Un establecimiento puede tener como máximo 3 usuarios activos.
 
 Relaciones:

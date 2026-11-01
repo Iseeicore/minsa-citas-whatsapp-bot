@@ -8,12 +8,10 @@ PostgreSQL 16. Cada cosa vive en un solo sitio:
 | `migrations/` | Solo estructura: tablas, columnas, índices y restricciones |
 | `sql/functions/` | Una función por archivo (`CREATE OR REPLACE FUNCTION`) |
 | `sql/triggers/` | Los disparadores, agrupados por la función que llaman |
-| `sql/comentarios.sql` | Descripción de esquemas, tablas y columnas; lo genera `npm run db:diccionario` |
+| `sql/comentarios.sql` | Descripción de esquemas, tablas y columnas; se edita a mano y es la única fuente de esos comentarios |
 | `seeds/catalogos/` | Datos de referencia que el sistema necesita (estados, motivos, categorías con sus plazos, roles) |
 | `seeds/eess/`, `seeds/dev/` | Padrón completo y datos de desarrollo; no van en la imagen |
 | `tests/` | Pruebas SQL |
-
-El diccionario de datos está en `docs/base-de-datos/`.
 
 ## Instalación
 
@@ -94,7 +92,7 @@ Pasos:
 
 ## Mantenimiento
 
-- Toda tabla y columna nueva lleva su descripción en `docs/base-de-datos/diccionario.json`; `npm run db:diccionario` regenera `sql/comentarios.sql`.
+- Toda tabla y columna nueva lleva su `COMMENT ON` en `sql/comentarios.sql`, escrito a mano.
 - Un rol o un valor de catálogo no se borra: se retira con `activo = false`.
 - La purga de sesiones (`chatbot.purgar_sesiones_inactivas`) la programa Infraestructura (`pg_cron` o el cron del servidor); hoy nadie la llama.
 
@@ -102,5 +100,4 @@ Pasos:
 |---|---|
 | `npx prisma migrate deploy` | Aplica las migraciones pendientes |
 | `npm run db:aplicar` | Aplica `sql/` y `seeds/catalogos/` |
-| `npm run db:diccionario` | Regenera el diccionario y `sql/comentarios.sql` (necesita `psql` y `DATABASE_URL`) |
 | `npm run smoke:postgres` | Pruebas de humo con Prisma Client contra una base armada |

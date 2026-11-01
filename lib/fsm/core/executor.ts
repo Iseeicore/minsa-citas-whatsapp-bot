@@ -3,7 +3,7 @@ import { resolveFechaAi, type FechaAiOption } from "@/lib/fsm/parsing/ai/fecha";
 import { analyzeMainMenuIntent } from "@/lib/fsm/parsing/ai/main-menu-intent";
 import { extractSelectionHints } from "@/lib/fsm/parsing/ai/selection-hints";
 import { analyzeFotoIntent } from "@/lib/fsm/parsing/ai/incidencia-foto-intent";
-import { configuredLlmProvider } from "@/lib/fsm/parsing/ai/llm-registry";
+import { configuredLlmProvider, lookupLlmClient } from "@/lib/fsm/parsing/ai/llm-registry";
 import { handle } from "@/lib/fsm/core/handlers";
 import { isQueryEffect } from "@/lib/fsm/core/handlers-shared";
 import { bookAppointment } from "@/lib/integrations/minsa/booking";
@@ -18,12 +18,25 @@ import { getSession, saveSession } from "@/lib/fsm/session/session-store";
 import { withTurnLock, type TurnLock } from "@/lib/fsm/session/turn-lock";
 import { serviceCatalog } from "@/lib/services/service-catalog";
 import { QueryKind } from "@/lib/enums/query-kind";
-import type { HandleEvent, HandlerResult, InboundEvent, QueryEffect, QueryResultEvent, SendEffect, Session } from "@/lib/fsm/core/types";
+import type {
+  HandleEvent,
+  HandlerResult,
+  InboundEvent,
+  QueryEffect,
+  QueryResultEvent,
+  SendEffect,
+  SendOutcome,
+  Session,
+} from "@/lib/fsm/core/types";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { SessionState } from "@/lib/enums/session-state";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
-import { SessionChannel } from "@/lib/enums/session-channel";
-import { slotText, payloadText } from "@/lib/fsm/core/slot-readers";
+import { payloadText, requirePayloadChannel, requirePayloadText, requireSlotText } from "@/lib/fsm/core/slot-readers";
+import type { ConsultaIncidencia } from "@/lib/types/consulta-incidencia.types";
+import { ResultadoIntentoConsulta } from "@/lib/enums/resultado-intento-consulta";
+import { MissingSlotError } from "@/lib/errors/missing-slot-error";
+import { isFiniteNumber } from "@/lib/utils/type-guards";
+import { ConsultaPayloadKey } from "@/lib/enums/consulta-payload-key";
 import { MAX_PASSES } from "@/lib/constants/limits/engine";
 import { MultipleQueryEffectsError } from "@/lib/errors/multiple-query-effects-error";
 import { MaxPassesExceededError } from "@/lib/errors/max-passes-exceeded-error";
@@ -36,7 +49,7 @@ import {
   consumeOnStateChange,
   isStaleTap,
   readInteractiveTracking,
-  trackSent,
+  trackDelivery,
   withInteractiveTracking,
 } from "@/lib/fsm/core/interactive-reply";
 
@@ -46,7 +59,7 @@ export type TurnResult = {
 };
 
 export type TurnHooks = {
-  onSend(effect: SendEffect): Promise<string | null | void>;
+  onSend(effect: SendEffect): Promise<SendOutcome>;
   onWaitingForQuery(): Promise<void>;
   onAccepted?(): Promise<void>;
 };
@@ -86,7 +99,9 @@ export async function runTurnUnlocked(from: string, event: InboundEvent, hooks?:
       const sends = result.effects.filter((effect): effect is SendEffect => !isQueryEffect(effect));
       sent.push(...sends);
       if (hooks) {
-        for (const effect of sends) tracking = trackSent(tracking, effect, await hooks.onSend(effect));
+        for (const effect of sends) {
+          tracking = trackDelivery(trace, tracking, effect, await hooks.onSend(effect));
+        }
       }
 
       if (queries.length === 0) {
@@ -124,10 +139,12 @@ function serviceFor(kind: QueryEffect["kind"]): ExternalService {
   switch (kind) {
     case QueryKind.INCIDENCIA_REGISTER:
     case QueryKind.CONSULTAR_INCIDENCIA:
-    case QueryKind.LISTAR_INCIDENCIAS:
+    case QueryKind.CONSULTA_CUPO_DIARIO:
+    case QueryKind.CONSULTA_REINTENTOS_AGOTADOS:
     case QueryKind.BUSCAR_ESTABLECIMIENTO:
     case QueryKind.VERIFICAR_CONSENTIMIENTO:
     case QueryKind.REGISTRAR_CONSENTIMIENTO:
+    case QueryKind.REGISTRAR_ACEPTACION_TERMINOS:
       return "database";
     case QueryKind.ANALYZE_MAIN_MENU_INTENT:
     case QueryKind.RESOLVE_DISTRITO_AI:
@@ -140,8 +157,19 @@ function serviceFor(kind: QueryEffect["kind"]): ExternalService {
   }
 }
 
+function toConsultaIncidencia(effect: QueryEffect): ConsultaIncidencia {
+  const codigo = requirePayloadText(effect.payload, ConsultaPayloadKey.CODIGO, effect.kind);
+  const establecimientoId = effect.payload[ConsultaPayloadKey.ESTABLECIMIENTO_ID];
+  if (!isFiniteNumber(establecimientoId) || !Number.isInteger(establecimientoId)) {
+    throw new MissingSlotError(ConsultaPayloadKey.ESTABLECIMIENTO_ID, effect.kind);
+  }
+  if (effect.payload[ConsultaPayloadKey.ANONIMA] === true) return { codigo, establecimientoId, esAnonimo: true };
+  return { codigo, establecimientoId, esAnonimo: false, dni: requirePayloadText(effect.payload, ConsultaPayloadKey.DNI, effect.kind) };
+}
+
 async function resolveQuery(effect: QueryEffect, session: Session, from: string): Promise<unknown> {
-  const bearer = slotText(session.slots, SlotKey.CITA_BEARER);
+  const bearer = () => requireSlotText(session.slots, SlotKey.CITA_BEARER, effect.kind);
+  const required = (key: string) => requirePayloadText(effect.payload, key, effect.kind);
 
   const owner = serviceCatalog.forQuery(effect.kind);
   if (owner && !owner.isEnabled()) throw new DisabledServiceQueryError(effect.kind, owner.id);
@@ -156,106 +184,127 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
     }
 
     case QueryKind.CONSULTAR_INCIDENCIA: {
-      const { consultarIncidencia } = await import("@/lib/recepcion/consulta");
-      const codigo = payloadText(effect.payload, "codigo");
-      return consultarIncidencia(
-        codigo,
-        effect.payload.canal === SessionChannel.WEB
-          ? { canal: SessionChannel.WEB, dni: payloadText(effect.payload, "dni") }
-          : { canal: SessionChannel.WHATSAPP, waId: from },
-      );
+      const canal = requirePayloadChannel(effect.payload, effect.kind);
+      const consulta = toConsultaIncidencia(effect);
+      const [{ consultarIncidencia }, { getCupoDiarioStore }] = await Promise.all([
+        import("@/lib/recepcion/consulta"),
+        import("@/lib/composition/stores"),
+      ]);
+      return consultarIncidencia(consulta, { identificador: from, canal }, getCupoDiarioStore());
     }
 
-    case QueryKind.LISTAR_INCIDENCIAS: {
-      const { listarIncidencias } = await import("@/lib/recepcion/consulta");
-      return listarIncidencias(
-        effect.payload.canal === SessionChannel.WEB
-          ? { canal: SessionChannel.WEB, dni: payloadText(effect.payload, "dni") }
-          : { canal: SessionChannel.WHATSAPP, waId: from },
+    case QueryKind.CONSULTA_CUPO_DIARIO: {
+      const [{ countIntentosDelDia }, { getCupoDiarioStore }] = await Promise.all([
+        import("@/lib/consulta/cupo-diario"),
+        import("@/lib/composition/stores"),
+      ]);
+      return countIntentosDelDia(from, getCupoDiarioStore());
+    }
+
+    case QueryKind.CONSULTA_REINTENTOS_AGOTADOS: {
+      const canal = requirePayloadChannel(effect.payload, effect.kind);
+      const [{ saveIntentoConsulta }, { getCupoDiarioStore }] = await Promise.all([
+        import("@/lib/consulta/cupo-diario"),
+        import("@/lib/composition/stores"),
+      ]);
+      return saveIntentoConsulta(
+        { identificador: from, canal, resultado: ResultadoIntentoConsulta.REINTENTOS_AGOTADOS },
+        getCupoDiarioStore(),
       );
     }
 
     case QueryKind.VERIFICAR_CONSENTIMIENTO: {
-      const { tieneConsentimientoAceptado } = await import("@/lib/recepcion/repositorio");
-      return { aceptado: await tieneConsentimientoAceptado(from) };
+      const [{ tieneConsentimientoAceptado }, { getConsentimientoStore }] = await Promise.all([
+        import("@/lib/recepcion/repositorio"),
+        import("@/lib/composition/stores"),
+      ]);
+      return { aceptado: await tieneConsentimientoAceptado(from, getConsentimientoStore()) };
     }
 
     case QueryKind.REGISTRAR_CONSENTIMIENTO: {
-      const { marcarConsentimientoAceptado } = await import("@/lib/recepcion/repositorio");
-      await marcarConsentimientoAceptado(from);
+      const [{ marcarConsentimientoAceptado }, { getConsentimientoStore }] = await Promise.all([
+        import("@/lib/recepcion/repositorio"),
+        import("@/lib/composition/stores"),
+      ]);
+      await marcarConsentimientoAceptado(from, getConsentimientoStore());
       return { ok: true };
     }
 
+    case QueryKind.REGISTRAR_ACEPTACION_TERMINOS: {
+      const [{ saveAceptacionTerminos }, { getAceptacionTerminosStore }] = await Promise.all([
+        import("@/lib/terminos/aceptacion-terminos"),
+        import("@/lib/composition/stores"),
+      ]);
+      return saveAceptacionTerminos(
+        {
+          waId: from,
+          canal: requirePayloadChannel(effect.payload, effect.kind),
+          version: payloadText(effect.payload, "version"),
+        },
+        getAceptacionTerminosStore(),
+      );
+    }
+
     case QueryKind.VALIDATE_USER:
-      return validateUser(payloadText(effect.payload, "numeroDocumento"), effect.payload.tipoDocumento as TipoDocumento);
+      return validateUser(required("numeroDocumento"), effect.payload.tipoDocumento as TipoDocumento);
 
     case QueryKind.VERIFY_CODE:
-      return verifyCode(payloadText(effect.payload, "twofaId"), payloadText(effect.payload, "code"));
+      return verifyCode(required("twofaId"), required("code"));
 
     case QueryKind.ANALYZE_MAIN_MENU_INTENT:
-      return analyzeMainMenuIntent(payloadText(effect.payload, "text"));
+      return analyzeMainMenuIntent(payloadText(effect.payload, "text"), lookupLlmClient());
 
     case QueryKind.RESOLVE_DISTRITO_AI:
-      return resolveDistritoAiDetailed(payloadText(effect.payload, "distritoText"), effect.payload.contextText as string | undefined);
+      return resolveDistritoAiDetailed(
+        payloadText(effect.payload, "distritoText"),
+        effect.payload.contextText as string | undefined,
+        lookupLlmClient(),
+      );
 
     case QueryKind.RESOLVE_FECHA_AI:
       return resolveFechaAi(
         payloadText(effect.payload, "text"),
         payloadText(effect.payload, "today"),
         (effect.payload.options as FechaAiOption[] | undefined) ?? [],
+        lookupLlmClient(),
       );
 
     case QueryKind.EXTRACT_SELECTION_HINTS:
-      return extractSelectionHints(payloadText(effect.payload, "step"), payloadText(effect.payload, "text"));
+      return extractSelectionHints(payloadText(effect.payload, "step"), payloadText(effect.payload, "text"), lookupLlmClient());
 
     case QueryKind.SEARCH_UBIGEO:
-      return searchUbigeo(
-        payloadText(effect.payload, "departamento"),
-        payloadText(effect.payload, "provincia"),
-        payloadText(effect.payload, "distrito"),
-        bearer,
-      );
+      return searchUbigeo(required("departamento"), required("provincia"), required("distrito"), bearer());
 
     case QueryKind.LIST_ESPECIALIDADES:
-      return listEspecialidades(payloadText(effect.payload, "ubigeo"), bearer);
+      return listEspecialidades(required("ubigeo"), bearer());
 
     case QueryKind.LIST_ESTABLECIMIENTOS:
-      return listEstablecimientos(
-        payloadText(effect.payload, "especialidadId"),
-        payloadText(effect.payload, "ubigeo"),
-        bearer,
-        Number(effect.payload.page ?? 1),
-      );
+      return listEstablecimientos(required("especialidadId"), required("ubigeo"), bearer(), Number(effect.payload.page ?? 1));
 
     case QueryKind.LIST_FECHAS:
-      return listFechas(payloadText(effect.payload, "codEess"), payloadText(effect.payload, "especialidadId"), bearer);
+      return listFechas(required("codEess"), required("especialidadId"), bearer());
 
     case QueryKind.LIST_HORAS:
-      return listHoras(
-        payloadText(effect.payload, "codEess"),
-        payloadText(effect.payload, "especialidadId"),
-        formatFechaForApi(payloadText(effect.payload, "fecha")),
-        bearer,
-      );
+      return listHoras(required("codEess"), required("especialidadId"), formatFechaForApi(required("fecha")), bearer());
 
     case QueryKind.BOOK_APPOINTMENT:
       return bookAppointment(
         {
-          codigoRenipress: payloadText(effect.payload, "codigoRenipress"),
-          codigoUps: payloadText(effect.payload, "codigoUps"),
-          fechaCita: formatFechaForApi(payloadText(effect.payload, "fechaCita")),
-          horaCita: formatHoraCita(payloadText(effect.payload, "horaInicio")),
-          numeroDocumentoPaciente: payloadText(effect.payload, "numeroDocumentoPaciente"),
+          codigoRenipress: required("codigoRenipress"),
+          codigoUps: required("codigoUps"),
+          fechaCita: formatFechaForApi(required("fechaCita")),
+          horaCita: formatHoraCita(required("horaInicio")),
+          numeroDocumentoPaciente: required("numeroDocumentoPaciente"),
           ...(effect.payload.referenciaId ? { referenciaId: String(effect.payload.referenciaId) } : {}),
         },
-        bearer,
+        bearer(),
       );
 
     case QueryKind.LIST_REFERENCES:
-      return listReferences(payloadText(effect.payload, "numeroDocumento"), payloadText(effect.payload, "tipoDocumento"), bearer);
+      return listReferences(required("numeroDocumento"), required("tipoDocumento"), bearer());
 
     case QueryKind.ANALYZE_INCIDENCIA_FOTO_INTENT:
-      return analyzeFotoIntent(payloadText(effect.payload, "text"));
+      return analyzeFotoIntent(payloadText(effect.payload, "text"), lookupLlmClient());
 
     case QueryKind.BUSCAR_ESTABLECIMIENTO: {
       const { buscarEstablecimiento } = await import("@/lib/establecimientos/buscar");

@@ -1,18 +1,21 @@
-import { handleAwaitingBorradorExtra, handleConfirmBorrador } from "@/lib/fsm/flows/incidencia/borrador";
+import { enterDescripcion, handleAwaitingBorradorExtra, handleConfirmBorrador } from "@/lib/fsm/flows/incidencia/borrador";
+import { handleConsentCheckPending, handleConsentimiento, handleConsentRegisterPending } from "@/lib/fsm/flows/incidencia/consentimiento";
 import {
-  askConsentimiento,
-  handleConsentCheckPending,
-  handleConsentimiento,
-  handleConsentRegisterPending,
-} from "@/lib/fsm/flows/incidencia/consentimiento";
-import { afterDescripcion, askConfirmRegistro, askFoto, handleConfirmRegistro } from "@/lib/fsm/flows/incidencia/pasos-comunes";
+  afterDescripcion,
+  askConfirmRegistro,
+  askDescripcion,
+  askFoto,
+  handleConfirmRegistro,
+  maxImagenLegibleText,
+} from "@/lib/fsm/flows/incidencia/pasos-comunes";
+import { slotText } from "@/lib/fsm/core/slot-readers";
 import {
   handleAwaitingUbicacion,
   handleConfirmOmitir,
   handleConfirmUbicacion,
   handleUbicacionPending,
 } from "@/lib/fsm/flows/incidencia/ubicacion";
-import { isValidDniFormat, isValidDocumentoFormat } from "@/lib/fsm/parsing/text/identity-format";
+import { isValidDocumentoFormat } from "@/lib/fsm/parsing/text/identity-format";
 import { resolveConfirmation } from "@/lib/fsm/parsing/selection/confirmation-parser";
 import { looksLikeNoise } from "@/lib/security/text-noise";
 import { quiereCerrar } from "@/lib/fsm/parsing/text/cerrar-incidencia";
@@ -26,7 +29,7 @@ import {
   withRejectionNotice,
   readTrimmedText,
 } from "@/lib/fsm/core/handlers-shared";
-import type { HandleEvent, HandlerResult, InboundEvent, QueryResultEvent, Session } from "@/lib/fsm/core/types";
+import type { HandleEvent, HandlerResult, InboundEvent, InboundMedia, QueryResultEvent, Session } from "@/lib/fsm/core/types";
 import { IncidenciaButtonId } from "@/lib/enums/incidencia-button-id";
 import { Confirmation } from "@/lib/enums/confirmation";
 import { InboundEventType } from "@/lib/enums/inbound-event-type";
@@ -37,25 +40,16 @@ import { UnknownStateError } from "@/lib/errors/unknown-state-error";
 import { ASK_DOCUMENTO_TEXT } from "@/lib/constants/textos/identidad";
 import {
   IDENTITY_QUESTION_TEXT,
-  INCIDENCIA_NOMBRE_BUTTONS,
-  ONLY_DNI_TEXT,
-  ONLY_DNI_BUTTONS,
+  INCIDENCIA_IDENTIDAD_BUTTONS,
+  CONTINUAR_ANONIMO_BUTTONS,
   UNREADABLE_TEXT_RETRY,
-  DOCUMENTO_NO_GUARDADO_TEXT,
+  documentoNoGuardadoText,
   FOTO_BUTTONS,
   FOTO_LISTO_BUTTONS,
-  IMAGEN_NO_DESCARGADA_TEXT,
-  IMAGEN_NO_VALIDA_TEXT,
-  IMAGEN_REPETIDA_TEXT,
   LISTO_KEYWORD,
   SEGUIR_CON_IMAGENES_TEXT,
   SEGUIR_SIN_IMAGENES_TEXT,
-  imagenNoGuardadaMuyPesadaText,
-  imagenRecibidaText,
-  imagenesCompletasText,
-  INCIDENCIA_REGISTRADA_SIN_CODIGO_TEXT,
-  SEGUIMIENTO_IDENTIFICADO_TEXT,
-  SEGUIMIENTO_ANONIMO_TEXT,
+  imagenesRecibidasText,
   DAILY_LIMIT_TEXT,
   REGISTRO_FALLIDO_TEXT,
   descripcionTooLongText,
@@ -63,25 +57,52 @@ import {
   OMITIR_KEYWORD,
   incidenciaRegistradaText,
   INCIDENCIA_CANCELADA_TEXT,
-  IMAGEN_MUY_PESADA_TEXT,
+  imagenMuyPesadaText,
 } from "@/lib/constants/textos/incidencia";
-import { INVALID_DNI_TEXT } from "@/lib/constants/textos/fallas";
+import { INVALID_DOCUMENT_TEXT } from "@/lib/constants/textos/fallas";
 import { RegistrationStatus } from "@/lib/enums/registration-status";
 import { RegistrationRejectReason } from "@/lib/enums/registration-reject-reason";
+import type { RegistrarIncidenciaResult } from "@/lib/recepcion/dto";
+import { AiTaskStatus } from "@/lib/enums/ai-task-status";
+import type { FotoIntentResult } from "@/lib/fsm/parsing/ai/incidencia-foto-intent";
 import {
   MAX_DESCRIPCION_LENGTH,
   MAX_IMAGENES_POR_INCIDENCIA,
   MIN_DESCRIPCION_LENGTH,
   FOTO_INTENT_MAX_LENGTH,
 } from "@/lib/constants/limits/incidencia";
-import { MAX_IMAGE_BYTES } from "@/lib/recepcion/imagenes/data-uri";
 import { esImagenRechazada, validarImagen } from "@/lib/recepcion/imagenes/validacion";
 import { MediaFailure } from "@/lib/enums/media-failure";
 import { ImageValidationFailure } from "@/lib/enums/image-validation-failure";
+import { EvidenceRejection } from "@/lib/enums/evidence-rejection";
+import { InboundMediaKind } from "@/lib/enums/inbound-media-kind";
 import { readImagenes, writeImagenes } from "@/lib/fsm/flows/incidencia/imagenes";
+
+const MOTIVO_DE_FALLA_DE_DESCARGA: Readonly<Record<MediaFailure, EvidenceRejection>> = {
+  [MediaFailure.TOO_LARGE]: EvidenceRejection.TOO_LARGE,
+  [MediaFailure.UNREADABLE]: EvidenceRejection.NOT_DOWNLOADED,
+  [MediaFailure.OVER_LIMIT]: EvidenceRejection.OVER_LIMIT,
+};
 
 function cancel(): HandlerResult {
   return buildResult({ state: SessionState.INCIDENCIA_CANCELLED, slots: {}, counters: {} }, [sendText(INCIDENCIA_CANCELADA_TEXT)]);
+}
+
+const toMotivoDeImagenInvalida = (failure: ImageValidationFailure): EvidenceRejection =>
+  failure === ImageValidationFailure.TOO_LARGE ? EvidenceRejection.TOO_LARGE : EvidenceRejection.INVALID;
+
+function buildImagenUnica(event: InboundEvent): InboundMedia {
+  if (event.mediaDataUri) return { kind: InboundMediaKind.DATA, dataUri: event.mediaDataUri };
+  return { kind: InboundMediaKind.FAILURE, failure: event.mediaFailure ?? MediaFailure.UNREADABLE };
+}
+
+function findMotivoDeRechazo(imagen: InboundMedia, aceptadas: string[]): EvidenceRejection | undefined {
+  if (aceptadas.length >= MAX_IMAGENES_POR_INCIDENCIA) return EvidenceRejection.OVER_LIMIT;
+  if (imagen.kind === InboundMediaKind.FAILURE) return MOTIVO_DE_FALLA_DE_DESCARGA[imagen.failure];
+
+  const validada = validarImagen(imagen.dataUri);
+  if (esImagenRechazada(validada)) return toMotivoDeImagenInvalida(validada.failure);
+  return aceptadas.includes(imagen.dataUri) ? EvidenceRejection.DUPLICATE : undefined;
 }
 
 export function handleIncidencia(session: Session, event: HandleEvent): HandlerResult {
@@ -129,36 +150,37 @@ function handleIdentityChoice(session: Session, event: InboundEvent): HandlerRes
   const replyId = readTappedId(event);
   const next = cloneSession(session);
 
-  if (replyId === IncidenciaButtonId.CON_NOMBRE) {
+  if (replyId === IncidenciaButtonId.CON_DOCUMENTO) {
     next.state = SessionState.INCIDENCIA_AWAITING_DNI;
     return buildResult(next, [sendText(ASK_DOCUMENTO_TEXT)]);
   }
 
-  if (replyId === IncidenciaButtonId.ANONIMO) return askConsentimiento(next);
+  if (replyId === IncidenciaButtonId.ANONIMO) return enterDescripcion(next);
 
-  return withRejectionNotice(buildResult(session, [sendButtons(IDENTITY_QUESTION_TEXT, INCIDENCIA_NOMBRE_BUTTONS)]));
+  return withRejectionNotice(buildResult(session, [sendButtons(IDENTITY_QUESTION_TEXT, INCIDENCIA_IDENTIDAD_BUTTONS)]));
 }
 
 function handleAwaitingDni(session: Session, event: InboundEvent): HandlerResult {
-  if (readTappedId(event) === IncidenciaButtonId.ANONIMO) return askConsentimiento(cloneSession(session));
+  if (readTappedId(event) === IncidenciaButtonId.ANONIMO) return enterDescripcion(cloneSession(session));
 
   const documento = readTrimmedText(event);
 
-  if (!isValidDniFormat(documento)) {
-    if (isValidDocumentoFormat(documento)) return buildResult(session, [sendButtons(ONLY_DNI_TEXT, ONLY_DNI_BUTTONS)]);
-    return buildResult(session, [sendText(INVALID_DNI_TEXT)]);
+  if (!isValidDocumentoFormat(documento)) {
+    return buildResult(session, [sendButtons(INVALID_DOCUMENT_TEXT, CONTINUAR_ANONIMO_BUTTONS)]);
   }
 
   const next = cloneSession(session);
   next.slots[SlotKey.DNI] = documento;
-  return askConsentimiento(next);
+  return enterDescripcion(next);
 }
 
 function handleAwaitingDescripcion(session: Session, event: InboundEvent): HandlerResult {
   const descripcion = readTrimmedText(event);
 
-  if (!descripcion || descripcion.length > MAX_DESCRIPCION_LENGTH) {
-    return buildResult(session, [sendText(descripcionTooLongText(MAX_DESCRIPCION_LENGTH))]);
+  if (!descripcion) return buildResult(session, [sendText(askDescripcion(session))]);
+
+  if (descripcion.length > MAX_DESCRIPCION_LENGTH) {
+    return buildResult(session, [sendText(descripcionTooLongText(descripcion.length, MAX_DESCRIPCION_LENGTH))]);
   }
 
   if (looksLikeNoise(descripcion)) return buildResult(session, [sendText(UNREADABLE_TEXT_RETRY)]);
@@ -178,7 +200,7 @@ function isFile(event: InboundEvent): boolean {
 
 function handleAwaitingFoto(session: Session, event: InboundEvent): HandlerResult {
   if (event.type === InboundEventType.IMAGE) return handleImagen(session, event);
-  if (isFile(event)) return rechazoDeImagen(session, DOCUMENTO_NO_GUARDADO_TEXT);
+  if (isFile(event)) return rechazoDeImagen(session, documentoNoGuardadoText(maxImagenLegibleText()));
   if (event.listId === IncidenciaButtonId.FOTO_OMITIR || event.listId === IncidenciaButtonId.FOTO_LISTO) {
     return askConfirmRegistro(session);
   }
@@ -200,77 +222,65 @@ function handleAwaitingFoto(session: Session, event: InboundEvent): HandlerResul
   return buildResult(next, [query(QueryKind.ANALYZE_INCIDENCIA_FOTO_INTENT, { text: typed })]);
 }
 
-/** Dice por qué no se guardó el archivo y deja a la persona seguir con otra imagen o continuar. */
 function rechazoDeImagen(session: Session, motivo: string): HandlerResult {
   const hasImagenes = readImagenes(session.slots).length > 0;
   const seguir = hasImagenes ? SEGUIR_CON_IMAGENES_TEXT : SEGUIR_SIN_IMAGENES_TEXT;
   return buildResult(session, [sendButtons(`${motivo} ${seguir}`, hasImagenes ? FOTO_LISTO_BUTTONS : FOTO_BUTTONS)]);
 }
 
-const MAX_IMAGE_MB = MAX_IMAGE_BYTES / (1024 * 1024);
-
-const motivoDeImagenRechazada = (failure: ImageValidationFailure): string =>
-  failure === ImageValidationFailure.TOO_LARGE ? imagenNoGuardadaMuyPesadaText(MAX_IMAGE_MB) : IMAGEN_NO_VALIDA_TEXT;
-
-/** Cada imagen se acumula en la sesión (hasta el máximo) como data URI hasta que se registra la incidencia. */
 function handleImagen(session: Session, event: InboundEvent): HandlerResult {
-  const imagenes = readImagenes(session.slots);
+  const recibidas = event.media?.length ? event.media : [buildImagenUnica(event)];
+  const previas = readImagenes(session.slots);
+  const aceptadas = [...previas];
+  const rechazos = new Map<EvidenceRejection, number>();
 
-  if (imagenes.length >= MAX_IMAGENES_POR_INCIDENCIA) {
-    const confirm = askConfirmRegistro(session);
-    return { ...confirm, effects: [sendText(imagenesCompletasText(MAX_IMAGENES_POR_INCIDENCIA)), ...confirm.effects] };
+  for (const imagen of recibidas) {
+    const motivo = findMotivoDeRechazo(imagen, aceptadas);
+    if (motivo) rechazos.set(motivo, (rechazos.get(motivo) ?? 0) + 1);
+    else if (imagen.kind === InboundMediaKind.DATA) aceptadas.push(imagen.dataUri);
   }
-
-  if (event.mediaFailure === MediaFailure.TOO_LARGE) {
-    return rechazoDeImagen(session, imagenNoGuardadaMuyPesadaText(MAX_IMAGE_MB));
-  }
-  if (!event.mediaDataUri) return rechazoDeImagen(session, IMAGEN_NO_DESCARGADA_TEXT);
-
-  const imagen = validarImagen(event.mediaDataUri);
-  if (esImagenRechazada(imagen)) return rechazoDeImagen(session, motivoDeImagenRechazada(imagen.failure));
-  if (imagenes.includes(event.mediaDataUri)) return rechazoDeImagen(session, IMAGEN_REPETIDA_TEXT);
 
   const next = cloneSession(session);
-  writeImagenes(next.slots, [...imagenes, event.mediaDataUri]);
-  const cantidad = imagenes.length + 1;
+  if (aceptadas.length > previas.length) writeImagenes(next.slots, aceptadas);
 
-  if (cantidad >= MAX_IMAGENES_POR_INCIDENCIA) {
-    const confirm = askConfirmRegistro(next);
-    return { ...confirm, effects: [sendText(imagenesCompletasText(MAX_IMAGENES_POR_INCIDENCIA)), ...confirm.effects] };
-  }
+  const resultado = imagenesRecibidasText({
+    recibidas: recibidas.length,
+    guardadas: aceptadas.length - previas.length,
+    total: aceptadas.length,
+    maximo: MAX_IMAGENES_POR_INCIDENCIA,
+    tamano: maxImagenLegibleText(),
+    rechazos: [...rechazos],
+  });
 
-  return buildResult(next, [sendButtons(imagenRecibidaText(cantidad, MAX_IMAGENES_POR_INCIDENCIA), FOTO_LISTO_BUTTONS)]);
+  if (aceptadas.length >= MAX_IMAGENES_POR_INCIDENCIA) return askConfirmRegistro(next, resultado);
+  if (aceptadas.length === 0) return buildResult(next, [sendButtons(`${resultado} ${SEGUIR_SIN_IMAGENES_TEXT}`, FOTO_BUTTONS)]);
+  return buildResult(next, [sendButtons(`${resultado} ${SEGUIR_CON_IMAGENES_TEXT}`, FOTO_LISTO_BUTTONS)]);
 }
 
 function handleFotoIntentPending(session: Session, event: QueryResultEvent): HandlerResult {
-  const result = event.result as { quiereOmitir?: boolean };
+  const result = event.result as FotoIntentResult;
   const next = cloneSession(session);
   next.state = SessionState.INCIDENCIA_AWAITING_FOTO;
 
+  if (result.status === AiTaskStatus.UNAVAILABLE) return buildResult(next, [askFoto()]);
   if (result.quiereOmitir === true) return askConfirmRegistro(next);
 
   return buildResult(next, [askFoto()]);
 }
 
-function confirmationText(session: Session, codigo: string | undefined): string {
-  const hasEstablecimiento = session.slots[SlotKey.INCIDENCIA_ESTABLECIMIENTO_ID] !== undefined;
-  const identificado = session.slots[SlotKey.DNI] !== undefined;
-
-  if (!(hasEstablecimiento && codigo)) return INCIDENCIA_REGISTRADA_SIN_CODIGO_TEXT;
-
-  const base = incidenciaRegistradaText(codigo);
-  const adicional = identificado ? SEGUIMIENTO_IDENTIFICADO_TEXT : SEGUIMIENTO_ANONIMO_TEXT;
-  return `${base} ${adicional}`;
+function confirmationText(session: Session, codigo: string): string {
+  const establecimiento = slotText(session.slots, SlotKey.INCIDENCIA_ESTABLECIMIENTO_NOMBRE);
+  return incidenciaRegistradaText(codigo, establecimiento, session.slots[SlotKey.DNI] !== undefined);
 }
 
 function failureText(reason: string | undefined): string {
   if (reason === RegistrationRejectReason.DAILY_LIMIT) return DAILY_LIMIT_TEXT;
-  if (reason === RegistrationRejectReason.MEDIA_TOO_LARGE) return IMAGEN_MUY_PESADA_TEXT;
+  if (reason === RegistrationRejectReason.MEDIA_TOO_LARGE) return imagenMuyPesadaText(maxImagenLegibleText());
   return REGISTRO_FALLIDO_TEXT;
 }
 
 function handleSubmitPending(session: Session, event: QueryResultEvent): HandlerResult {
-  const result = event.result as { status: string; reason?: string; codigo?: string };
+  const result = event.result as RegistrarIncidenciaResult;
   const next = cloneSession(session);
   delete next.slots[SlotKey.INCIDENCIA_IMAGENES];
 
@@ -280,6 +290,6 @@ function handleSubmitPending(session: Session, event: QueryResultEvent): Handler
   }
 
   next.state = SessionState.INCIDENCIA_FAILED;
-  const message = failureText(result.reason);
+  const message = failureText(result.status === RegistrationStatus.REJECTED ? result.reason : undefined);
   return buildResult(next, [sendText(message)]);
 }

@@ -18,8 +18,10 @@ import { namesMatch, normalizeText, toDisplayPlace } from "@/lib/fsm/parsing/tex
 import { detectCitaRequest, isGreeting } from "@/lib/fsm/routing/menu-shortcuts";
 import { decodeJwtExp } from "@/lib/fsm/session/session-expiry-guard";
 import { dateFolder } from "@/lib/observability/file-sink";
-import { maskDni, previewInput, redactString } from "@/lib/observability/mask";
+import { previewInput, redactString } from "@/lib/observability/mask";
+import { maskDocumento } from "@/lib/utils/mask-documento";
 import { parseImageDataUri } from "@/lib/recepcion/imagenes/data-uri";
+import { ParsedImageStatus } from "@/lib/enums/parsed-image-status";
 import { evaluateLexicalGuard } from "@/lib/security/lexical-guard";
 import { PLACE_NAME_WORDS } from "@/lib/security/place-names";
 import { initials } from "@/lib/utils/avatar";
@@ -72,9 +74,16 @@ describe("caracterización de los patrones: enmascarado de logs", () => {
     );
   });
 
-  it("maskDni deja solo los cuatro últimos dígitos y no vuelve a enmascarar lo ya enmascarado", () => {
-    expect(twice(() => [maskDni("12.345.678"), maskDni("****5678"), maskDni("123"), maskDni("****"), maskDni("*****1")]))
-      .toMatchInlineSnapshot(`
+  it("maskDocumento deja solo los cuatro últimos dígitos y no vuelve a enmascarar lo ya enmascarado", () => {
+    expect(
+      twice(() => [
+        maskDocumento("12.345.678"),
+        maskDocumento("****5678"),
+        maskDocumento("123"),
+        maskDocumento("****"),
+        maskDocumento("*****1"),
+      ]),
+    ).toMatchInlineSnapshot(`
       [
         "****5678",
         "****5678",
@@ -397,7 +406,7 @@ describe("caracterización de los patrones: lectura de lo que escribe la persona
           "origen": "texto",
           "resto": "en el  de la Posta San Borja",
         },
-        null,
+        undefined,
         "123",
         undefined,
         undefined,
@@ -1237,18 +1246,25 @@ describe("caracterización de los patrones: seguridad, sesión y vista", () => {
     expect(payload).toMatch(/[-_]/);
     expect(twice(() => [decodeJwtExp(`h.${payload}.s`), decodeJwtExp("a.b"), decodeJwtExp("a.!!.c")])).toMatchInlineSnapshot(`
       [
-        1790000000,
-        null,
-        null,
+        {
+          "exp": 1790000000,
+          "status": "found",
+        },
+        {
+          "status": "malformed",
+        },
+        {
+          "status": "malformed",
+        },
       ]
     `);
   });
 
   it("parseImageDataUri separa el tipo y el contenido", () => {
     const parsed = twice(() => parseImageDataUri("DATA:image/PNG;base64,aGk="));
-    expect(parsed).toEqual({ mimeType: "image/png", bytes: Buffer.from("hi") });
-    expect(parseImageDataUri("data:text/plain;base64,aGk=")).toBeNull();
-    expect(parseImageDataUri("data:image/png;base64,aGk=\n")).toBeNull();
+    expect(parsed).toEqual({ status: ParsedImageStatus.PARSED, mimeType: "image/png", bytes: Buffer.from("hi") });
+    expect(parseImageDataUri("data:text/plain;base64,aGk=")).toEqual({ status: ParsedImageStatus.INVALID });
+    expect(parseImageDataUri("data:image/png;base64,aGk=\n")).toEqual({ status: ParsedImageStatus.INVALID });
   });
 
   it("tokenizeChatText y splitParagraphs", () => {

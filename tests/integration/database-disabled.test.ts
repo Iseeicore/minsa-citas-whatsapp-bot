@@ -33,6 +33,7 @@ vi.mock("@/lib/whatsapp/whatsapp-send", () => ({
   sendAndRecordCtaUrl: vi.fn(async () => undefined),
   sendAndRecordEffect: vi.fn(async (conversationId: unknown, waId: string, effect: { text: string }) => {
     state.sent.push({ conversationId, waId, text: effect.text });
+    return { kind: "sent_no_id" };
   }),
 }));
 
@@ -97,7 +98,7 @@ describe("webhook with DATABASE_ENABLED=false", () => {
 
     await deliver({ statuses: [{ id: "wamid.out", status: "delivered" }] });
 
-    expect(state.sent.every((send) => send.conversationId === null)).toBe(true);
+    expect(state.sent.every((send) => send.conversationId === undefined)).toBe(true);
     expect(state.prismaConstructed).toBe(0);
   }, 30_000);
 });

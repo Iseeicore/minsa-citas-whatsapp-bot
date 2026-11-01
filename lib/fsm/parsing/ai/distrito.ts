@@ -1,8 +1,16 @@
-import type { JsonSchema, LlmClient } from "@/lib/fsm/parsing/ai/llm";
-import { getLlmClient } from "@/lib/fsm/parsing/ai/llm-registry";
+import type { JsonSchema, LlmClientLookup } from "@/lib/fsm/parsing/ai/llm";
+import {
+  ANSWER_NOT_OBJECT_REASON,
+  CANDIDATES_NOT_LIST_REASON,
+  describeLlmFailure,
+  logAiFallback,
+  buildMisconfiguredProviderReason,
+} from "@/lib/fsm/parsing/ai/ai-fallback";
+import { LlmClientStatus } from "@/lib/enums/llm-client-status";
+import { QueryKind } from "@/lib/enums/query-kind";
 import { DistritoAiOutcome } from "@/lib/enums/distrito-ai-outcome";
 import { DISTRITO_AI_SYSTEM_PROMPT, distritoDirectAnswerLine, distritoInitialMessageLine } from "@/lib/constants/prompts/distrito";
-import { isString } from "@/lib/utils/type-guards";
+import { isRecord, isString } from "@/lib/utils/type-guards";
 
 export type DistritoAiCandidate = {
   departamento: string;
@@ -25,12 +33,6 @@ const withOutcome = (candidates: DistritoAiCandidate[]): ResolveDistritoAiDetail
   candidates,
 });
 
-type DistritoAiJsonShape = {
-  candidates?: unknown;
-  detalle?: string;
-  quiere_salir?: unknown;
-};
-
 export const DISTRITO_AI_RESPONSE_SCHEMA: JsonSchema = {
   type: "object",
   properties: {
@@ -52,19 +54,10 @@ export const DISTRITO_AI_RESPONSE_SCHEMA: JsonSchema = {
   required: ["candidates", "detalle", "quiere_salir"],
 };
 
-const FAKE_DISTRITO_CANDIDATES: Record<string, DistritoAiCandidate[]> = {
-  lurigancho: [{ departamento: "Lima", provincia: "Lima", distrito: "Lurigancho" }],
-  miraflores: [
-    { departamento: "Lima", provincia: "Lima", distrito: "Miraflores" },
-    { departamento: "Arequipa", provincia: "Arequipa", distrito: "Miraflores" },
-  ],
-  "san juan": [
-    { departamento: "Lima", provincia: "Lima", distrito: "San Juan de Lurigancho" },
-    { departamento: "Lima", provincia: "Lima", distrito: "San Juan de Miraflores" },
-    { departamento: "Lima", provincia: "Huarochirí", distrito: "San Juan de Iris" },
-    { departamento: "Lima", provincia: "Huarochirí", distrito: "San Juan de Tantaranche" },
-  ],
-};
+function failed(reason: string): ResolveDistritoAiDetailedResult {
+  logAiFallback(QueryKind.RESOLVE_DISTRITO_AI, "failed", reason);
+  return FAILED;
+}
 
 function isDistritoAiCandidate(value: unknown): value is DistritoAiCandidate {
   const candidate = value as Partial<DistritoAiCandidate> | null;
@@ -73,52 +66,36 @@ function isDistritoAiCandidate(value: unknown): value is DistritoAiCandidate {
 
 export async function resolveDistritoAiDetailed(
   distritoText: string,
-  contextText?: string,
-  llm: LlmClient | null = getLlmClient(),
+  contextText: string | undefined,
+  lookup: LlmClientLookup,
 ): Promise<ResolveDistritoAiDetailedResult> {
-  if (llm) {
-    const userTurn = [distritoDirectAnswerLine(distritoText), contextText ? distritoInitialMessageLine(contextText) : null]
-      .filter(Boolean)
-      .join("\n");
+  if (lookup.status === LlmClientStatus.MISCONFIGURED) return failed(buildMisconfiguredProviderReason(lookup.provider));
 
-    const outcome = await llm.generateJson({
-      operation: "resolve_distrito_ai",
-      systemPrompt: DISTRITO_AI_SYSTEM_PROMPT,
-      userText: userTurn,
-      schema: DISTRITO_AI_RESPONSE_SCHEMA,
-    });
-    if (!outcome.ok) return FAILED;
+  const userTurn = [distritoDirectAnswerLine(distritoText), contextText ? distritoInitialMessageLine(contextText) : null]
+    .filter(Boolean)
+    .join("\n");
 
-    try {
-      const parsed = outcome.json as DistritoAiJsonShape;
-      if (!Array.isArray(parsed.candidates)) return FAILED;
+  const outcome = await lookup.client.generateJson({
+    operation: QueryKind.RESOLVE_DISTRITO_AI,
+    systemPrompt: DISTRITO_AI_SYSTEM_PROMPT,
+    userText: userTurn,
+    schema: DISTRITO_AI_RESPONSE_SCHEMA,
+  });
+  if (!outcome.ok) return failed(describeLlmFailure(outcome));
+  if (!isRecord(outcome.json)) return failed(ANSWER_NOT_OBJECT_REASON);
 
-      const resolved = withOutcome(parsed.candidates.filter(isDistritoAiCandidate));
-      return parsed.quiere_salir === true ? { ...resolved, quiereSalir: true } : resolved;
-    } catch {
-      return FAILED;
-    }
-  }
+  const parsed = outcome.json;
+  if (!Array.isArray(parsed.candidates)) return failed(CANDIDATES_NOT_LIST_REASON);
 
-  const key = distritoText.trim().toLowerCase();
-  const direct = FAKE_DISTRITO_CANDIDATES[key];
-  if (direct) return withOutcome(direct);
-
-  const haystack = `${distritoText} ${contextText ?? ""}`.toLowerCase();
-  for (const [knownDistrito, candidates] of Object.entries(FAKE_DISTRITO_CANDIDATES)) {
-    if (haystack.includes(knownDistrito)) {
-      return withOutcome(candidates);
-    }
-  }
-
-  return withOutcome([]);
+  const resolved = withOutcome(parsed.candidates.filter(isDistritoAiCandidate));
+  return parsed.quiere_salir === true ? { ...resolved, quiereSalir: true } : resolved;
 }
 
 export async function resolveDistritoAi(
   distritoText: string,
-  contextText?: string,
-  llm: LlmClient | null = getLlmClient(),
+  contextText: string | undefined,
+  lookup: LlmClientLookup,
 ): Promise<ResolveDistritoAiResult> {
-  const { candidates } = await resolveDistritoAiDetailed(distritoText, contextText, llm);
+  const { candidates } = await resolveDistritoAiDetailed(distritoText, contextText, lookup);
   return { candidates };
 }

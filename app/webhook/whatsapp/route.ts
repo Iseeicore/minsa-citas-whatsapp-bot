@@ -4,9 +4,13 @@ import { processValue } from "@/lib/whatsapp/webhook/process";
 import { logger } from "@/lib/observability/logger";
 import { apiError } from "@/lib/http/api-error";
 import { ApiErrorCode } from "@/lib/enums/api-error-code";
+import { HttpStatus } from "@/lib/enums/http-status";
 import { parseJsonOr } from "@/lib/utils/safe-json";
 import { isValidMetaSignature } from "@/lib/security/meta-signature";
+import { isValidMetaVerifyToken } from "@/lib/security/meta-verify-token";
 import { META_SIGNATURE_HEADER } from "@/lib/constants/meta-signature";
+import { META_HUB_CHALLENGE_PARAM, META_HUB_MODE_PARAM, META_HUB_VERIFY_TOKEN_PARAM } from "@/lib/constants/meta-webhook-params";
+import { MetaWebhookMode } from "@/lib/enums/meta-webhook-mode";
 
 export const runtime = "nodejs";
 
@@ -14,22 +18,22 @@ export const maxDuration = 60;
 
 export async function GET(request: NextRequest) {
   const { searchParams } = new URL(request.url);
-  const mode = searchParams.get("hub.mode");
-  const verifyToken = searchParams.get("hub.verify_token");
-  const challenge = searchParams.get("hub.challenge");
+  const mode = searchParams.get(META_HUB_MODE_PARAM);
+  const verifyToken = searchParams.get(META_HUB_VERIFY_TOKEN_PARAM);
+  const challenge = searchParams.get(META_HUB_CHALLENGE_PARAM);
 
-  if (mode === "subscribe" && verifyToken === process.env.META_WEBHOOK_VERIFY_TOKEN) {
-    return new NextResponse(challenge ?? "", { status: 200 });
+  if (mode === MetaWebhookMode.SUBSCRIBE && isValidMetaVerifyToken(verifyToken)) {
+    return new NextResponse(challenge ?? "", { status: HttpStatus.OK });
   }
 
-  return new NextResponse("Forbidden", { status: 403 });
+  return apiError(ApiErrorCode.FORBIDDEN);
 }
 
 export async function POST(request: NextRequest) {
   const rawBody = await request.text();
 
   if (!isValidMetaSignature(rawBody, request.headers.get(META_SIGNATURE_HEADER))) {
-    return new NextResponse("Forbidden", { status: 403 });
+    return apiError(ApiErrorCode.FORBIDDEN);
   }
 
   const parsed = parseJsonOr(rawBody, undefined);
@@ -50,5 +54,5 @@ export async function POST(request: NextRequest) {
     }
   });
 
-  return NextResponse.json({ received: true }, { status: 200 });
+  return NextResponse.json({ received: true }, { status: HttpStatus.OK });
 }

@@ -1,7 +1,9 @@
 import { TipoMensajeId } from "@/lib/enums/tipo-mensaje-id";
+import { WhatsAppMessageType } from "@/lib/enums/whatsapp-message-type";
 import type { WhatsAppMessage } from "@/lib/whatsapp/webhook/payload";
 import type { InboundBuffer, PendingInbound } from "@/lib/whatsapp/inbound/inbound-buffer";
 import type { LatencyMarks } from "@/lib/observability/inbound-latency";
+import { fromUnixSeconds, toUnixSeconds } from "@/lib/time/epoch-seconds";
 import {
   INBOUND_MAX_AGE_MS,
   INBOUND_MAX_BATCH,
@@ -9,34 +11,79 @@ import {
   INBOUND_REPEAT_WINDOW_MS,
 } from "@/lib/whatsapp/inbound/inbound-policy";
 
+export type InboundTurn = { message: WhatsAppMessage; mediaIds?: string[] };
+
 export type InboundCoalescerDeps = {
   buffer: InboundBuffer;
   runTurn: (waId: string, task: () => Promise<void>) => Promise<void>;
-  answer: (message: WhatsAppMessage, usuarioId: string, marks?: LatencyMarks) => Promise<void>;
+  answer: (turn: InboundTurn, usuarioId: string, marks?: LatencyMarks) => Promise<void>;
   notifyStale: (waId: string) => Promise<void>;
+  reportFailure: (waId: string, error: unknown) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
 };
 
 export type InboundInput = { message: WhatsAppMessage; usuarioId: string; windowMs: number; marks?: LatencyMarks };
 
-function mergeBatch(rows: PendingInbound[], own: WhatsAppMessage): WhatsAppMessage {
-  const texts = rows.filter((row) => row.tipoMensajeId === TipoMensajeId.TEXTO && row.contenido);
-  if (texts.length !== rows.length) return own;
+type Run = { tipo: TipoMensajeId | undefined; rows: PendingInbound[] };
 
-  const last = rows[rows.length - 1];
-  if (rows.length === 1 && last.waMessageId === own.id) return own;
+function findGroupedTipo(row: PendingInbound): TipoMensajeId | undefined {
+  if (row.tipoMensajeId === TipoMensajeId.IMAGEN) return TipoMensajeId.IMAGEN;
+  if (row.tipoMensajeId !== TipoMensajeId.TEXTO || !row.contenido) return undefined;
+  return TipoMensajeId.TEXTO;
+}
 
+function buildBaseMessage(row: PendingInbound, own: WhatsAppMessage, type: WhatsAppMessageType): WhatsAppMessage {
   return {
-    ...own,
-    id: last.waMessageId,
-    type: "text",
-    text: { body: rows.map((row) => row.contenido).join("\n") },
+    id: row.waMessageId,
+    from_user_id: own.from_user_id,
+    ...(own.from ? { from: own.from } : {}),
+    timestamp: String(toUnixSeconds(row.fechaHora)),
+    type,
   };
+}
+
+function buildTextTurn(rows: PendingInbound[], own: WhatsAppMessage): InboundTurn {
+  const last = rows[rows.length - 1];
+  if (rows.length === 1 && last.waMessageId === own.id) return { message: own };
+  return {
+    message: { ...buildBaseMessage(last, own, WhatsAppMessageType.TEXT), text: { body: rows.map((row) => row.contenido).join("\n") } },
+  };
+}
+
+function buildImageTurn(rows: PendingInbound[], own: WhatsAppMessage): InboundTurn {
+  const mediaIds = rows.map((row) => row.mediaId).filter((mediaId): mediaId is string => !!mediaId);
+  const last = rows[rows.length - 1];
+  if (rows.length === 1 && last.waMessageId === own.id) return { message: own, mediaIds };
+  return { message: { ...buildBaseMessage(last, own, WhatsAppMessageType.IMAGE), image: { id: mediaIds[mediaIds.length - 1] } }, mediaIds };
+}
+
+export function groupBatch(rows: PendingInbound[], own: WhatsAppMessage): InboundTurn[] {
+  const runs: Run[] = [];
+  for (const row of rows) {
+    const tipo = findGroupedTipo(row);
+    const current = runs[runs.length - 1];
+    if (current && tipo !== undefined && current.tipo === tipo) current.rows.push(row);
+    else runs.push({ tipo, rows: [row] });
+  }
+
+  return runs.flatMap((run): InboundTurn[] => {
+    if (run.tipo === TipoMensajeId.TEXTO) return [buildTextTurn(run.rows, own)];
+    if (run.tipo === TipoMensajeId.IMAGEN) return [buildImageTurn(run.rows, own)];
+    return run.rows.some((row) => row.waMessageId === own.id) ? [{ message: own }] : [];
+  });
 }
 
 export function createInboundCoalescer(deps: InboundCoalescerDeps) {
   const { buffer } = deps;
+
+  async function answerGroup(turn: InboundTurn, input: InboundInput): Promise<void> {
+    try {
+      await deps.answer(turn, input.usuarioId, input.marks);
+    } catch (error) {
+      await deps.reportFailure(input.message.from_user_id, error);
+    }
+  }
 
   async function flush(input: InboundInput): Promise<void> {
     const { message, usuarioId, marks } = input;
@@ -48,8 +95,7 @@ export function createInboundCoalescer(deps: InboundCoalescerDeps) {
         marks?.mark("lock");
         const rows = await buffer.claim(usuarioId, INBOUND_MAX_BATCH, message.id);
         claimed = rows.length;
-        if (rows.length === 0) return;
-        await deps.answer(mergeBatch(rows, message), usuarioId, marks);
+        for (const turn of groupBatch(rows, message)) await answerGroup(turn, input);
       });
     } while (claimed === INBOUND_MAX_BATCH);
   }
@@ -58,7 +104,7 @@ export function createInboundCoalescer(deps: InboundCoalescerDeps) {
     const { message, usuarioId, windowMs } = input;
     const nowMs = deps.now();
 
-    if (nowMs - Number(message.timestamp) * 1000 > INBOUND_MAX_AGE_MS) {
+    if (nowMs - fromUnixSeconds(message.timestamp).getTime() > INBOUND_MAX_AGE_MS) {
       await buffer.discard(message.id);
       await deps.notifyStale(message.from_user_id);
       return;

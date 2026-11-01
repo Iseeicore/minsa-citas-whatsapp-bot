@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { InboundEventType } from "@/lib/fsm/core/types";
 import type { ChatEntry } from "@/app/components/sandbox-chat/types";
 import type { SandboxReply, SandboxSessionView } from "@/lib/types/sandbox-reply.types";
 import { randomUuid } from "@/lib/utils/random-uuid";
@@ -17,24 +16,33 @@ import { DebugPanel } from "@/app/components/sandbox-chat/DebugPanel";
 import { Banner } from "@/app/components/ui/Banner";
 import { Button } from "@/app/components/ui/Button";
 import { BannerTone } from "@/lib/enums/banner-tone";
+import { ChatOptionKind } from "@/lib/enums/chat-option-kind";
+import { InboundEventType } from "@/lib/enums/inbound-event-type";
 import { ButtonVariant } from "@/lib/enums/button-variant";
 import { isInteractiveEffect } from "@/lib/utils/interactive-effect";
 import { ChatEntryAuthor } from "@/lib/enums/chat-entry-author";
-
-const DNI_AWAITING_STATE = SessionState.CITA_AWAITING_DNI;
+import { SANDBOX_TEXT_MAX_LENGTH } from "@/lib/constants/sandbox-text-limit";
+import { textoMuyLargoText } from "@/lib/constants/textos/sandbox";
+import { postApi } from "@/lib/http/api-client";
+import { ApiRequestStatus } from "@/lib/enums/api-request-status";
+import { bytesToMegabytes } from "@/lib/utils/byte-size";
 
 const WELCOME_TRIGGER_TEXT = "Hola";
+const SANDBOX_UNREACHABLE_TEXT = "No se pudo conectar con el sandbox.";
 
-const MAX_IMAGE_BYTES = 3 * 1024 * 1024;
-const IMAGE_TOO_LARGE_MESSAGE =
-  "La imagen es muy pesada para subirla en el entorno de Vercel. Por el momento estamos trabajando en la mejora.";
+const INBOUND_TYPE_BY_OPTION_KIND: Readonly<Record<ChatOptionKind, InboundEventType>> = {
+  [ChatOptionKind.LIST]: InboundEventType.LIST,
+  [ChatOptionKind.BUTTONS]: InboundEventType.BUTTON,
+};
 
 export default function Sandbox({
+  imageMaxBytes,
   onBack,
   windowControls,
   showDebugPanel = true,
   active = true,
 }: {
+  imageMaxBytes: number;
   onBack?: () => void;
   windowControls?: WindowControls;
   showDebugPanel?: boolean;
@@ -66,7 +74,7 @@ export default function Sandbox({
   useEffect(() => {
     if (!active || !from || entries.length > 0 || welcomeRequestedRef.current) return;
     welcomeRequestedRef.current = true;
-    sendTurn({ type: "text", text: WELCOME_TRIGGER_TEXT, reset: true });
+    sendTurn({ type: InboundEventType.TEXT, text: WELCOME_TRIGGER_TEXT, reset: true });
   });
 
   async function sendTurn(
@@ -77,13 +85,12 @@ export default function Sandbox({
       replyTo?: string;
       mediaDataUri?: string;
       reset?: boolean;
-      resetAll?: boolean;
     },
     userDisplayText?: string,
   ) {
     if (!from) return;
 
-    const esBienvenida = payload.reset === true || payload.resetAll === true || entries.length === 0;
+    const esBienvenida = payload.reset === true || entries.length === 0;
 
     if (userDisplayText) {
       setEntries((prev) => [...prev, { id: randomUuid(), from: ChatEntryAuthor.USER, text: userDisplayText }]);
@@ -94,19 +101,18 @@ export default function Sandbox({
     setTyping(true);
 
     try {
-      const res = await fetch("/api/sandbox", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ from, ...payload }),
-      });
+      const result = await postApi<SandboxReply>(
+        "/api/sandbox",
+        { from, ...payload },
+        { failed: "El sandbox no está disponible.", unreachable: SANDBOX_UNREACHABLE_TEXT },
+      );
 
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        setError(data.message ?? "El sandbox no está disponible.");
+      if (result.status === ApiRequestStatus.ERROR) {
+        setError(result.message);
         return;
       }
 
-      const data = (await res.json()) as SandboxReply;
+      const { data } = result;
       const lastInteractive = data.sent.map(isInteractiveEffect).lastIndexOf(true);
       setCurrentInteractiveId(data.interactiveId);
 
@@ -122,7 +128,7 @@ export default function Sandbox({
 
       setSession(data.session);
     } catch {
-      setError("No se pudo conectar con el sandbox.");
+      setError(SANDBOX_UNREACHABLE_TEXT);
     } finally {
       setTyping(false);
       setLoading(false);
@@ -133,46 +139,46 @@ export default function Sandbox({
     const text = inputText.trim();
     if (!text) return;
     setInputText("");
-    sendTurn({ type: "text", text }, text);
+    sendTurn({ type: InboundEventType.TEXT, text }, text);
   }
 
-  function handleOptionClick(kind: "list" | "buttons", id: string, title: string, replyTo: string | undefined) {
-    sendTurn({ type: kind === "list" ? "list" : "button", listId: id, replyTo }, title);
+  function handleOptionClick(kind: ChatOptionKind, id: string, title: string, replyTo: string | undefined) {
+    sendTurn({ type: INBOUND_TYPE_BY_OPTION_KIND[kind], listId: id, replyTo }, title);
   }
 
   function handleReset() {
-    if (!window.confirm("Esto reiniciará TODAS las conversaciones de prueba (sandbox), en cualquier dispositivo. ¿Continuar?")) {
+    if (!window.confirm("Esto reiniciará esta conversación de prueba. ¿Continuar?")) {
       return;
     }
     setEntries([]);
     setSession(null);
     setCurrentInteractiveId(undefined);
     setDniValue("");
-    sendTurn({ type: "text", resetAll: true });
+    sendTurn({ type: InboundEventType.TEXT, reset: true });
   }
 
   async function handleImageSelect(fileList: FileList | null) {
     const file = fileList?.[0];
     if (!file) return;
 
-    if (file.size > MAX_IMAGE_BYTES) {
-      setError(IMAGE_TOO_LARGE_MESSAGE);
+    if (file.size > imageMaxBytes) {
+      setError(`La imagen supera el tamaño máximo permitido (${bytesToMegabytes(imageMaxBytes)} MB). Envía una imagen más liviana.`);
       return;
     }
 
     setError(null);
     const dataUri = await readFileAsDataUri(file);
-    sendTurn({ type: "image", mediaDataUri: dataUri }, `Imagen: ${file.name}`);
+    sendTurn({ type: InboundEventType.IMAGE, mediaDataUri: dataUri }, `Imagen: ${file.name}`);
   }
 
   function handleDniSubmit() {
     const value = dniValue.trim();
     if (!value) return;
     setDniValue("");
-    sendTurn({ type: "text", text: value }, value);
+    sendTurn({ type: InboundEventType.TEXT, text: value }, value);
   }
 
-  const showDniCard = session?.state === DNI_AWAITING_STATE;
+  const showDniCard = session?.state === SessionState.CITA_AWAITING_DNI;
 
   return (
     <div className="grid h-full grid-rows-[1fr_auto] bg-sb-panel">
@@ -195,7 +201,7 @@ export default function Sandbox({
           {showDebugPanel && (
             <div className="flex items-center justify-end px-4 pt-2">
               <Button variant={ButtonVariant.PILL_NEUTRAL} onClick={handleReset}>
-                Reiniciar todas las pruebas
+                Reiniciar esta prueba
               </Button>
             </div>
           )}
@@ -228,6 +234,7 @@ export default function Sandbox({
             setInputText={setInputText}
             handleSend={handleSend}
             handleImageSelect={handleImageSelect}
+            onTooLong={() => setError(textoMuyLargoText(SANDBOX_TEXT_MAX_LENGTH))}
           />
         </div>
 

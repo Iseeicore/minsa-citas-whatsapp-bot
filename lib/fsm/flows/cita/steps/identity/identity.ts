@@ -23,12 +23,11 @@ import {
   REGISTRATION_SECOND_MISS_TEXT,
   REGISTRATION_WAIT_TEXT,
   REGISTRATION_RETRY_PROMPT_TEXT,
-  VALIDATING_AGAIN_TEXT,
   OTP_LOCKED_TEXT,
   REGISTRATION_BUTTONS,
 } from "@/lib/constants/textos/cita-identidad";
 import { ASK_OTP_TEXT, codigoIncorrectoText } from "@/lib/constants/textos/identidad";
-import { INVALID_DOCUMENT_TEXT } from "@/lib/constants/textos/fallas";
+import { INVALID_DOCUMENT_TEXT, TURN_FAILURE_TEXT } from "@/lib/constants/textos/fallas";
 import { ValidateUserStatus } from "@/lib/enums/validate-user-status";
 import { VerifyCodeStatus } from "@/lib/enums/verify-code-status";
 import { slotText } from "@/lib/fsm/core/slot-readers";
@@ -63,6 +62,12 @@ export function handleValidatePending(session: Session, event: QueryResultEvent)
     return buildResult(next, [sendText(ASK_OTP_TEXT)]);
   }
 
+  if (result.status === ValidateUserStatus.ERROR) {
+    delete next.slots[SlotKey.CITA_DNI_PENDING];
+    next.state = SessionState.CITA_AWAITING_DNI;
+    return buildResult(next, [sendText(TURN_FAILURE_TEXT)]);
+  }
+
   const checks = (next.counters[CounterKey.CITA_REGISTRATION_CHECKS] ?? 0) + 1;
   next.counters[CounterKey.CITA_REGISTRATION_CHECKS] = checks;
 
@@ -92,7 +97,7 @@ export function handleRegistrationWait(session: Session, event: InboundEvent): H
 
   const next = cloneSession(session);
   next.state = SessionState.CITA_VALIDATE_PENDING;
-  return buildResult(next, [sendText(VALIDATING_AGAIN_TEXT), validateUserQuery(slotText(next.slots, SlotKey.CITA_DNI_PENDING))]);
+  return buildResult(next, [validateUserQuery(slotText(next.slots, SlotKey.CITA_DNI_PENDING))]);
 }
 
 function failOtpAttempt(session: Session): HandlerResult {
@@ -140,15 +145,20 @@ export function handleVerifyPending(session: Session, event: QueryResultEvent): 
     return continueVerifiedFlow(next);
   }
 
+  if (result.status === VerifyCodeStatus.ERROR) {
+    next.state = SessionState.CITA_AWAITING_OTP;
+    return buildResult(next, [sendText(TURN_FAILURE_TEXT)]);
+  }
+
   return failOtpAttempt(session);
 }
 
 function continueVerifiedFlow(session: Session): HandlerResult {
   const next = cloneSession(session);
   if (next.slots[SlotKey.POST_LOGIN_FLOW] === PostLoginFlow.REFERENCIAS) {
+    delete next.slots[SlotKey.CITA_RESUME_STATE];
     if (!isDemoReferenciaDni(stringOrUndefined(next.slots[SlotKey.CITA_DNI]))) return startReferenciasLookup(next);
     delete next.slots[SlotKey.POST_LOGIN_FLOW];
-    delete next.slots[SlotKey.CITA_RESUME_STATE];
     delete next.slots[SlotKey.CITA_DISTRITO_HINT_TEXT];
     return offerDemoReferencias(next);
   }
@@ -157,12 +167,6 @@ function continueVerifiedFlow(session: Session): HandlerResult {
   if (resumeState) {
     delete next.slots[SlotKey.CITA_RESUME_STATE];
     return resumeAfterReverification(next, resumeState);
-  }
-
-  const needsAppointmentMode = !next.slots[SlotKey.CITA_APPOINTMENT_MODE];
-  if (next.slots[SlotKey.POST_LOGIN_FLOW] === PostLoginFlow.CITA_REFERENCIAS || needsAppointmentMode) {
-    next.slots[SlotKey.POST_LOGIN_FLOW] = PostLoginFlow.CITA_REFERENCIAS;
-    return startReferenciasLookup(next);
   }
 
   return continueCitaAfterVerification(next);

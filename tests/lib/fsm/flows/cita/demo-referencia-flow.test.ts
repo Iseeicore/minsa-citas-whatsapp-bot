@@ -17,9 +17,10 @@ import { WHATSAPP_LIST_MAX_ROWS } from "@/lib/constants/limits/whatsapp";
 
 const FROM = "sandbox-demo";
 
-const text = (value: string): InboundEvent => ({ from: FROM, type: "text", text: value });
-const tap = (id: string): InboundEvent => ({ from: FROM, type: "list", listId: id });
+const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
+const tap = (id: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "list", listId: id });
 const verifyResult = (result: unknown): QueryResultEvent => ({
+  channel: "whatsapp",
   from: FROM,
   type: InternalEventType.QUERY_RESULT,
   queryKind: "verify_code",
@@ -45,6 +46,7 @@ function verifyPending(
     state: "cita_verify_pending",
     slots: { [SlotKey.CITA_DNI_PENDING]: dni, [SlotKey.CITA_TWOFA_ID]: "fake-twofa", ...purpose, ...extraSlots },
     counters: {},
+    channel: "whatsapp",
   };
 }
 
@@ -80,14 +82,12 @@ describe("verificación con los DNI demo (10308523 y 47391441)", () => {
   });
 
   it.each([DEMO_REFERENCIA_DNI, DEMO_PEDIATRIA_DNI])(
-    "%s solo llega al demo por el servicio de referencias: en la cita consulta las referencias reales",
+    "%s solo llega al demo por el servicio de referencias: en la cita sigue al distrito",
     (dni) => {
       const result = handleVerifyPending(verifyPending(dni, {}, {}), verifyResult({ status: "verified", token: "token-demo" }));
 
-      expect(result.session.state).toBe("referencia_lookup_pending");
-      expect(result.effects.filter(isQueryEffect)).toEqual([
-        { kind: "list_references", payload: { numeroDocumento: dni, tipoDocumento: "01" } },
-      ]);
+      expect(result.session.state).toBe("cita_awaiting_distrito_ai");
+      expect(result.effects.filter(isQueryEffect)).toEqual([]);
       expect(listRows(result)).toBeUndefined();
     },
   );
