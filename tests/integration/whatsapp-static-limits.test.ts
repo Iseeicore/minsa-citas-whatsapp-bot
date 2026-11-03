@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { leerPadronEess } from "@/tests/support/padron-eess";
 import { findLimitViolations } from "@/lib/whatsapp/message-limits";
 import { buildResult, sendButtons, sendCtaUrl, sendList, sendText, withPrefixedFirstMessage } from "@/lib/fsm/core/handlers-shared";
 import { buildMenuEffect } from "@/lib/fsm/routing/flow-entry";
@@ -13,9 +14,9 @@ import { InboundMediaKind } from "@/lib/enums/inbound-media-kind";
 import { MediaFailure } from "@/lib/enums/media-failure";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { MAX_DESCRIPCION_LENGTH } from "@/lib/constants/limits/incidencia";
-import { ListPageButtonId } from "@/lib/enums/list-page-button-id";
-import { HoraPageButtonId } from "@/lib/enums/hora-page-button-id";
-import { EstablecimientoPageRowId } from "@/lib/enums/establecimiento-page-row-id";
+import { ListPageButtonId } from "@/lib/enums/botones/list-page-button-id";
+import { HoraPageButtonId } from "@/lib/enums/botones/hora-page-button-id";
+import { EstablecimientoPageRowId } from "@/lib/enums/botones/establecimiento-page-row-id";
 import { MenuChoice } from "@/lib/enums/menu-choice";
 import { SessionChannel } from "@/lib/enums/session-channel";
 import { CONTINUE_BUTTONS, INSTITUTIONAL_WARNING_TEXT, RESPECT_REMINDER_TEXT } from "@/lib/constants/textos/seguridad";
@@ -32,7 +33,16 @@ import {
   REFERENCIA_CITA_OFFER_QUESTION_TEXT,
 } from "@/lib/constants/textos/referencia";
 import { LIST_PAGE_NEXT_BUTTON_TEXT, LIST_PAGE_PREV_BUTTON_TEXT, NARROWED_LIST_TEXT } from "@/lib/constants/textos/comunes";
-import { CITA_REAUTH_BUTTONS, CITA_REAUTH_PROMPT_TEXT } from "@/lib/constants/textos/cita-identidad";
+import {
+  CITA_REAUTH_BUTTONS,
+  CITA_REAUTH_PROMPT_TEXT,
+  CUENTA_MINSA_AVISO_BUTTONS,
+  CUENTA_MINSA_AVISO_TEXT,
+  CUENTA_MINSA_CREADA_BUTTONS,
+  CUENTA_MINSA_CREADA_TEXT,
+  CUENTA_MINSA_CREAR_BUTTON_TEXT,
+  CUENTA_MINSA_CREAR_TEXT,
+} from "@/lib/constants/textos/cita-identidad";
 import { EXIT_BUTTONS, EXIT_QUESTION_TEXT, REFERENCIA_EXIT_QUESTION_TEXT } from "@/lib/constants/textos/cita-salida";
 import {
   DEMO_ANALYZING_TEXT,
@@ -40,7 +50,13 @@ import {
   DEMO_CONFIRM_QUESTION_TEXT,
   DEMO_HORAS_LIST_TEXT,
 } from "@/lib/constants/textos/cita-demo";
-import { DISTRITO_DISAMBIGUATION_TEXT, SELECT_UBIGEO_TEXT } from "@/lib/constants/textos/cita-ubicacion";
+import {
+  DISTRITO_DISAMBIGUATION_TEXT,
+  NO_ESTABLECIMIENTOS_ROWS,
+  SELECT_UBIGEO_TEXT,
+  noCoverageInPlaceText,
+  noEstablecimientosText,
+} from "@/lib/constants/textos/cita-ubicacion";
 import {
   APPOINTMENT_BUTTON_TEXT,
   APPOINTMENT_CTA_TEXT,
@@ -69,8 +85,8 @@ import {
   MENU_ROW_CONSULTAR_REFERENCIA_TITLE,
   MENU_ROW_REGISTRAR_INCIDENCIA_TITLE,
   FIRST_CONTACT_LEAD_TEXT,
-  WELCOME_CTA_BUTTON_TEXT,
-  WELCOME_MESSAGE_TEXT,
+  WELCOME_CITA_BUTTON,
+  welcomeMessageText,
 } from "@/lib/constants/textos/menu";
 import { INVALID_DOCUMENT_TEXT } from "@/lib/constants/textos/fallas";
 import {
@@ -187,12 +203,34 @@ const PAIRED_DEFINITIONS: StaticDefinition[] = [
     DEMO_ANALYZING_TEXT,
     DEMO_HORAS_LIST_TEXT,
   ].map((text) => ({ origin: `cuerpo de lista «${text}»`, effect: sendList(text, [RUNTIME_ROW]) })),
-  { origin: "WELCOME_MESSAGE_TEXT + WELCOME_CTA_BUTTON_TEXT", effect: sendCtaUrl(WELCOME_MESSAGE_TEXT, WELCOME_CTA_BUTTON_TEXT, URL) },
+  {
+    origin: "welcomeMessageText + botones de bienvenida",
+    effect: sendButtons(welcomeMessageText(URL), [
+      WELCOME_CITA_BUTTON,
+      { id: MenuChoice.CONSULTAR_REFERENCIA, title: MENU_ROW_CONSULTAR_REFERENCIA_TITLE },
+    ]),
+  },
   {
     origin: "APPOINTMENT_CTA_TEXT + APPOINTMENT_BUTTON_TEXT",
     effect: sendCtaUrl(APPOINTMENT_CTA_TEXT, APPOINTMENT_BUTTON_TEXT, URL),
   },
   { origin: "términos y condiciones en whatsapp-bot", effect: buildTerminosEffect() },
+  {
+    origin: "noEstablecimientosText + NO_ESTABLECIMIENTOS_ROWS",
+    effect: sendList(noEstablecimientosText(`*${"x".repeat(120)}*`, noCoverageInPlaceText("x".repeat(60))), NO_ESTABLECIMIENTOS_ROWS),
+  },
+  {
+    origin: "CUENTA_MINSA_AVISO_TEXT + CUENTA_MINSA_AVISO_BUTTONS",
+    effect: sendButtons(CUENTA_MINSA_AVISO_TEXT, CUENTA_MINSA_AVISO_BUTTONS),
+  },
+  {
+    origin: "CUENTA_MINSA_CREADA_TEXT + CUENTA_MINSA_CREADA_BUTTONS",
+    effect: sendButtons(CUENTA_MINSA_CREADA_TEXT, CUENTA_MINSA_CREADA_BUTTONS),
+  },
+  {
+    origin: "CUENTA_MINSA_CREAR_TEXT + CUENTA_MINSA_CREAR_BUTTON_TEXT",
+    effect: sendCtaUrl(CUENTA_MINSA_CREAR_TEXT, CUENTA_MINSA_CREAR_BUTTON_TEXT, URL),
+  },
 ];
 
 function textosModuleNames(): string[] {
@@ -253,9 +291,7 @@ describe("límites de WhatsApp en los mensajes interactivos fijos", () => {
   });
 
   describe("los mensajes unidos de la denuncia, con el establecimiento de nombre más largo del padrón", () => {
-    const padron: { nombre: string; distrito: string | null; codigo_renipress: string }[] = JSON.parse(
-      fs.readFileSync(path.join(ROOT, "prisma", "seeds", "eess", "establecimientos.json"), "utf8"),
-    );
+    const padron = leerPadronEess();
     const longest = <T>(items: T[], size: (item: T) => number): T => items.reduce((a, b) => (size(b) > size(a) ? b : a));
     const nombre = longest(padron, (fila) => fila.nombre.length).nombre;
     const distrito = longest(padron, (fila) => (fila.distrito ?? "").length).distrito ?? "";

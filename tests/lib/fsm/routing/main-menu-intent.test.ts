@@ -11,6 +11,7 @@ import { SlotKey } from "@/lib/enums/slot-key";
 import { CounterKey } from "@/lib/enums/counter-key";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
 import { lookupLlmClient } from "@/lib/fsm/parsing/ai/llm-registry";
+import { confirmCuentaMinsa } from "@/tests/support/cuenta-minsa";
 
 const FROM = "sandbox-main-menu";
 const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
@@ -23,9 +24,10 @@ const FIELD_TEST_MESSAGE = "Quiero una cita en San Juan de Lurigancho para poder
 
 describe("an explicit cita request typed in the main menu", () => {
   it("goes straight to the Cita flow with the specialty and district seeded, without asking the AI", () => {
-    const result = handle(menu(), text(FIELD_TEST_MESSAGE));
+    const warned = handle(menu(), text(FIELD_TEST_MESSAGE));
+    expect(queries(warned)).toHaveLength(0);
+    const result = confirmCuentaMinsa(warned);
 
-    expect(queries(result)).toHaveLength(0);
     expect(result.session.state).toBe("cita_awaiting_dni");
     expect(normalizeText(String(result.session.slots[SlotKey.CITA_DISTRITO_HINT_TEXT]))).toBe("SAN JUAN DE LURIGANCHO");
     expect(normalizeText(String(result.session.slots[SlotKey.CITA_ESPECIALIDAD_HINT_TEXT]))).toBe("MEDICINA GENERAL");

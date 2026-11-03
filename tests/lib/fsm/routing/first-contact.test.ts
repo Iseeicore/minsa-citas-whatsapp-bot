@@ -7,6 +7,7 @@ import type { HandlerResult, InboundEvent, SendEffect, Session } from "@/lib/fsm
 import { SlotKey } from "@/lib/enums/slot-key";
 import { AVISO_EMERGENCIA_DENUNCIA_TEXT, ASK_UBICACION_DENUNCIA_TEXT } from "@/lib/constants/textos/incidencia";
 import { answerConsent } from "@/tests/support/incidencia-consent";
+import { confirmCuentaMinsa } from "@/tests/support/cuenta-minsa";
 
 const FROM = "sandbox-first-contact";
 const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
@@ -20,17 +21,26 @@ const firstListTitle = (result: HandlerResult): string =>
 const CITA_FIRST_MESSAGE = "Sabes quiero una cita para san Juan de Lurigancho para medicina general";
 
 describe("first contact: a greeting", () => {
-  it.each(["Hola", "Buenos días", "Buenas tardes"])("%j gets ONE welcome message with the link button, and nothing else", (message) => {
+  it.each(["Hola", "Buenos días", "Buenas tardes"])("%j gets ONE welcome message with the cita buttons, and nothing else", (message) => {
     const result = handleFirstContact(message, "whatsapp");
 
     expect(sent(result)).toHaveLength(1);
     const [welcome] = sent(result);
-    expect(welcome.kind).toBe("send_cta_url");
-    expect(welcome.kind === "send_cta_url" && welcome.text).toContain("Ministerio de Salud del Perú");
-    expect(welcome.kind === "send_cta_url" && welcome.buttonText).toBe("Continuar mi cita");
-    expect(welcome.kind === "send_cta_url" && welcome.text).toContain("Prefieres seguir por aquí mismo");
+    expect(welcome.kind).toBe("send_buttons");
+    expect(welcome.kind === "send_buttons" && welcome.text).toContain("Ministerio de Salud del Perú");
+    expect(welcome.kind === "send_buttons" && welcome.buttons.map((button) => button.title)).toEqual([
+      "Continuar mi cita",
+      "Cita con referencia",
+    ]);
+    expect(welcome.kind === "send_buttons" && welcome.text).toContain("Prefieres seguir por aquí mismo");
     expect(JSON.stringify(result.effects)).not.toContain("¿En qué podemos ayudarte hoy?");
-    expect(JSON.stringify(result.effects)).not.toContain("send_buttons");
+  });
+
+  it("«Continuar mi cita» starts the cita and «Cita con referencia» the referencia flow", () => {
+    const waiting = handleFirstContact("Hola", "whatsapp").session;
+
+    expect(handle(waiting, tap("agendar_cita")).session.state).toBe("cita_awaiting_dni");
+    expect(handle(waiting, tap("consultar_referencia")).session.slots[SlotKey.POST_LOGIN_FLOW]).toBe("referencias");
   });
 
   it("waits in main_menu, keeping only a real message as the opening message", () => {
@@ -65,7 +75,7 @@ describe("first contact: a greeting", () => {
 
 describe("first contact: a clear request for a cita", () => {
   it("goes straight to the DNI with the specialty and district already loaded", () => {
-    const result = handleFirstContact(CITA_FIRST_MESSAGE, "whatsapp");
+    const result = confirmCuentaMinsa(handleFirstContact(CITA_FIRST_MESSAGE, "whatsapp"));
 
     expect(result.session.state).toBe("cita_awaiting_dni");
     expect(normalizeText(String(result.session.slots[SlotKey.CITA_DISTRITO_HINT_TEXT]))).toBe("SAN JUAN DE LURIGANCHO");
@@ -81,16 +91,16 @@ describe("first contact: a clear request for a cita", () => {
   });
 
   it("names only what it understood", () => {
-    expect(sent(handleFirstContact("quiero una cita de odontología", "whatsapp"))[0]).toMatchObject({
+    expect(sent(confirmCuentaMinsa(handleFirstContact("quiero una cita de odontología", "whatsapp")))[0]).toMatchObject({
       text: expect.stringContaining("tu cita de Odontología. Para comenzar"),
     });
-    expect(sent(handleFirstContact("necesito agendar en Miraflores", "whatsapp"))[0]).toMatchObject({
+    expect(sent(confirmCuentaMinsa(handleFirstContact("necesito agendar en Miraflores", "whatsapp")))[0]).toMatchObject({
       text: expect.stringContaining("tu cita en Miraflores. Para comenzar"),
     });
   });
 
   it("understands a short request that only names the specialty", () => {
-    expect(sent(handleFirstContact("Quiero cita en SJL para medicina general", "whatsapp"))[0]).toMatchObject({
+    expect(sent(confirmCuentaMinsa(handleFirstContact("Quiero cita en SJL para medicina general", "whatsapp")))[0]).toMatchObject({
       text: expect.stringContaining("tu cita de Medicina General. Para comenzar"),
     });
   });
@@ -111,7 +121,7 @@ describe("first contact: a clear request for a cita", () => {
   });
 
   it("continues with the DNI as any Cita flow does", () => {
-    const started = handleFirstContact(CITA_FIRST_MESSAGE, "whatsapp").session;
+    const started = confirmCuentaMinsa(handleFirstContact(CITA_FIRST_MESSAGE, "whatsapp")).session;
 
     const next = handle(started, text("12345678"));
 
@@ -124,14 +134,14 @@ describe("first contact: the welcome names the emergency line", () => {
   it("tells the citizen to call 106 in a medical emergency, in the same single message", () => {
     const welcome = sent(handleFirstContact("Hola", "whatsapp"))[0];
 
-    expect(welcome.kind === "send_cta_url" && welcome.text).toContain("106");
-    expect(welcome.kind === "send_cta_url" && welcome.text).toMatch(/emergencia/i);
+    expect(welcome.kind === "send_buttons" && welcome.text).toContain("106");
+    expect(welcome.kind === "send_buttons" && welcome.text).toMatch(/emergencia/i);
   });
 });
 
 describe("first contact: answering the [1] / [2] / [3] the rejection text offers", () => {
   it("«1» opens the Cita flow and asks for the DNI", () => {
-    const result = handleFirstContact("1", "whatsapp");
+    const result = confirmCuentaMinsa(handleFirstContact("1", "whatsapp"));
 
     expect(result.session.state).toBe("cita_awaiting_dni");
     expect(sent(result)).toHaveLength(1);
@@ -224,7 +234,7 @@ describe("returning after a finished cita or reclamo", () => {
   it.each(["cita_booking_rejected", "cita_booked", "incidencia_confirmed"])("%s + «hola»: the welcome alone, no menu chained", (state) => {
     const result = handle(finished(state as Session["state"]), text("hola"));
 
-    expect(sent(result).map((effect) => effect.kind)).toEqual(["send_cta_url"]);
+    expect(sent(result).map((effect) => effect.kind)).toEqual(["send_buttons"]);
     expect(result.session).toEqual({ state: "main_menu", slots: {}, counters: {} });
   });
 

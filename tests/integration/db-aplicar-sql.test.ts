@@ -3,6 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { archivosEnOrden, armarScript } from "@/scripts/db-aplicar-sql.mjs";
+import { leerPadronEess } from "@/tests/support/padron-eess";
 
 const PRISMA = path.join(process.cwd(), "prisma");
 const read = (file: string) => fs.readFileSync(path.join(PRISMA, file), "utf8");
@@ -85,10 +86,40 @@ describe("the SQL files of prisma/", () => {
 
   it("only call functions that have their own file", () => {
     for (const file of triggers) {
-      const called = [...read(`sql/triggers/${file}`).matchAll(/EXECUTE FUNCTION\s+(\w+)\(/g)].map((m) => kebab(m[1]));
+      const called = [...read(`sql/triggers/${file}`).matchAll(/EXECUTE FUNCTION\s+(?:\w+\.)?(\w+)\(/g)].map((m) => kebab(m[1]));
       expect(called.length, file).toBeGreaterThan(0);
       for (const name of called) expect(functions, `${file} llama a ${name}`).toContain(`${name}.sql`);
     }
+  });
+
+  it("declare every trigger statically, one CREATE OR REPLACE TRIGGER per line", () => {
+    for (const file of triggers) {
+      const lines = read(`sql/triggers/${file}`)
+        .split("\n")
+        .filter((line) => line.trim() !== "");
+      expect(
+        lines.filter((line) => !line.startsWith("CREATE OR REPLACE TRIGGER ")),
+        file,
+      ).toEqual([]);
+    }
+  });
+
+  it("leave roles, owners and privileges to the DBA script, outside the migrations and db:aplicar", () => {
+    const migrations = fs.readdirSync(path.join(PRISMA, "migrations")).filter((d) => /^\d{14}_/.test(d));
+    for (const file of [
+      ...migrations.map((d) => `migrations/${d}/migration.sql`),
+      ...archivosEnOrden(PRISMA).map((file: string) => path.relative(PRISMA, file)),
+    ]) {
+      expect(read(file), file).not.toMatch(/\b(GRANT|REVOKE|CREATE ROLE|ALTER ROLE)\b|OWNER TO/);
+    }
+  });
+
+  it("let a CREATEROLE owner without superuser run the DBA script: it joins the audit owner role before handing it the objects", () => {
+    const roles = read("dba/roles.sql");
+    const joins = roles.indexOf('GRANT chatbot_auditoria_propietario TO :"dueno";');
+
+    expect(joins).toBeGreaterThan(-1);
+    expect(joins).toBeLessThan(roles.indexOf("OWNER TO chatbot_auditoria_propietario"));
   });
 
   it("pass the business quantities to the triggers instead of writing them inside the function", () => {
@@ -97,6 +128,7 @@ describe("the SQL files of prisma/", () => {
     expect(read("sql/triggers/fn-reglas-incidencia.sql")).toContain("fn_reglas_incidencia(10)");
     expect(read("sql/functions/fn-limitar-usuarios-establecimiento.sql")).not.toMatch(/:=\s*3\b/);
     expect(read("sql/functions/fn-reglas-incidencia-etiqueta.sql")).not.toMatch(/:=\s*10\b/);
+    expect(read("sql/functions/fn-reglas-incidencia.sql")).not.toMatch(/\b2000\b/);
   });
 
   it("keep the archiving days and the purge hours as parameters without a business default", () => {
@@ -111,6 +143,30 @@ describe("the SQL files of prisma/", () => {
       expect(text, file).toContain("set_config('app.actor', 'sistema:semilla', true)");
       expect(text, file).not.toMatch(/usuario_interno|establecimiento_salud/);
     }
+  });
+
+  it("describe every trigger function with its own COMMENT ON FUNCTION, the only documentation of the function", () => {
+    for (const file of triggers) {
+      for (const [, name] of read(`sql/triggers/${file}`).matchAll(/EXECUTE FUNCTION\s+(?:\w+\.)?(\w+)\(/g)) {
+        expect(read(`sql/functions/${kebab(name)}.sql`), name).toMatch(new RegExp(`COMMENT ON FUNCTION \\w+\\.${name}\\(`));
+      }
+    }
+  });
+
+  it("keep the COMMENT ON as the only documentation of the database: no dictionary in docs/ and an install that never reads docs/", () => {
+    const install = ["scripts/db-aplicar-sql.mjs", "scripts/docker-entrypoint.sh", "Dockerfile", "package.json"];
+
+    expect(fs.existsSync(path.join(process.cwd(), "docs", "base-de-datos"))).toBe(false);
+    for (const file of install) expect(fs.readFileSync(path.join(process.cwd(), file), "utf8"), file).not.toMatch(/docs\//);
+  });
+
+  it("install the establecimientos padron from one SQL file with 434 unique codes, outside db:aplicar", () => {
+    const codes = leerPadronEess().map((fila) => fila.codigo_renipress);
+
+    expect(codes).toHaveLength(434);
+    expect(new Set(codes).size).toBe(434);
+    expect(fs.readdirSync(path.join(PRISMA, "seeds", "eess"))).toEqual(["establecimientos.sql"]);
+    expect(archivosEnOrden(PRISMA).some((file: string) => file.includes("eess"))).toBe(false);
   });
 
   it("keep the migrations to structure only", () => {

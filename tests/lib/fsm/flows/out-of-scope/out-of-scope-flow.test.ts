@@ -6,6 +6,7 @@ import { OosCategory } from "@/lib/enums/oos-category";
 import type { HandlerResult, InboundEvent, SendEffect, Session } from "@/lib/fsm/core/types";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { OOS_MESSAGES } from "@/lib/constants/textos/fuera-de-alcance";
+import { confirmCuentaMinsa } from "@/tests/support/cuenta-minsa";
 
 const FROM = "sandbox-oos";
 const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
@@ -123,10 +124,11 @@ describe("never inside a flow: each step reads what it asked for", () => {
 
 describe("the words the messages ask the citizen to type", () => {
   it.each(["CITAS", "citas", "Cita"])("%j opens the Cita flow, with no AI", (word) => {
-    const result = handle(menu(), text(word));
+    const warned = handle(menu(), text(word));
+    expect(queries(warned)).toHaveLength(0);
+    const result = confirmCuentaMinsa(warned);
 
     expect(result.session.state).toBe("cita_awaiting_dni");
-    expect(queries(result)).toHaveLength(0);
     expect(sent(result)[0]).toMatchObject({ text: expect.stringContaining("documento") });
   });
 
@@ -171,7 +173,7 @@ describe("first contact", () => {
   });
 
   it("a greeting still gets the welcome, and a plain request its flow", () => {
-    expect(sent(handleFirstContact("Hola", "whatsapp"))[0]).toMatchObject({ kind: "send_cta_url" });
+    expect(sent(handleFirstContact("Hola", "whatsapp"))[0]).toMatchObject({ kind: "send_buttons" });
     expect(handleFirstContact("quiero una cita de odontología en Miraflores", "whatsapp").session.state).toBe("cita_awaiting_dni");
   });
 });

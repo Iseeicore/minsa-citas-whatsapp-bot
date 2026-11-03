@@ -36,6 +36,7 @@ META_GRAPH_API_VERSION=v21.0
 AI_PROVIDER=gemini
 GOOGLE_CLIENT_API=
 GOOGLE_AI_MODEL=gemini-3.6-flash
+GOOGLE_AI_BASE_URL=https://generativelanguage.googleapis.com/v1beta
 SANDBOX_USE_REAL_AI=true
 
 # Chat-bot (Sandbox)
@@ -77,6 +78,8 @@ Llena los valores vacíos según el ambiente donde se despliegue; una variable v
 
 Para usar la base de datos se necesitan `DATABASE_ENABLED=true` y `DATABASE_URL`. Con `DATABASE_ENABLED=false` el servicio arranca sin base de datos y sin aplicar migraciones: la conversación vive en memoria y las incidencias no se guardan.
 
+Con `SANDBOX_USE_REAL_AI=true` son obligatorias `GOOGLE_CLIENT_API`, `GOOGLE_AI_MODEL` y `GOOGLE_AI_BASE_URL` (la URL base con la versión de la API). El código no trae un modelo ni una URL por defecto: los valores de la lista son solo de referencia. Sin ellas, el bot no consulta a Gemini y usa los respaldos fijos.
+
 Las variables que se agregaron a esta lista, con su valor por defecto:
 
 - `SANDBOX_SHARED_SECRET` (sin valor): clave que el servidor del portal envía al Chat-bot; en producción se define para que nadie más pueda llamarlo.
@@ -111,7 +114,7 @@ Las variables que se agregaron a esta lista, con su valor por defecto:
 
    Al arrancar, el contenedor aplica las migraciones pendientes (`prisma migrate deploy`), luego las funciones, los disparadores, los comentarios y las semillas de catálogo (`prisma/sql` y `prisma/seeds/catalogos`) y después inicia el servicio. Si fallan, el log muestra el código de Prisma (P3005, P3009 o P3018) con el siguiente paso, y el contenedor no se inicia.
 
-   Esta entrega trae tres migraciones nuevas que el arranque aplica solo, sin pasos manuales: `20261029130000_aceptacion_terminos` (aceptaciones de términos y condiciones), `20261030120000_serie_anonima_y_cambio_de_clave` (serie anónima del código de denuncia y fecha de cambio de clave) y `20261030130000_consulta_incidencia_intento` (tope diario de consultas de denuncias).
+   Esta entrega trae seis migraciones nuevas que el arranque aplica solo, sin pasos manuales: `20261031120000_control_acceso_clave` (bloqueo por intentos fallidos de clave), `20261031120100_auditoria` (esquema `auditoria`), `20261031120200_bandeja_gestores` (bandeja común de gestores), `20261031120300_operaciones_iniciadas` (índice de operaciones sin cierre), `20261101121500_aceptacion_terminos_flujo` y `20261101130000_aceptacion_terminos_documento` (aceptación por flujo, documento y versión). Las bases con datos se conservan: solo se agregan tablas, columnas e índices.
 
 4. Solo la primera vez: un DBA hace la carga inicial (hospitales y usuario administrador) con los pasos de [`prisma/README.md`](prisma/README.md#carga-inicial).
 
@@ -123,4 +126,4 @@ Las variables que se agregaron a esta lista, con su valor por defecto:
 
 ## Borrar la base y migrar desde cero
 
-`RESET_DATABASE_CONFIRM` **borra datos**. Si vale lo mismo que el nombre de la base de `DATABASE_URL`, el arranque borra los esquemas `catalogo`, `chatbot`, `gestion` e `ia`, las funciones `fn_*` de `public` y el historial de migraciones, y después migra desde cero. Si no coincide, no borra nada y el contenedor no se inicia. Con la variable puesta, cada reinicio vuelve a borrar todo: se usa una sola vez y se quita antes del siguiente arranque.
+`RESET_DATABASE_CONFIRM` **borra datos**. Si vale lo mismo que el nombre de la base de `DATABASE_URL`, el arranque borra los esquemas `auditoria`, `catalogo`, `chatbot`, `gestion` e `ia`, las funciones `fn_*` de `public` y el historial de migraciones, y después migra desde cero. Si no coincide, no borra nada y el contenedor no se inicia. Con la variable puesta, cada reinicio vuelve a borrar todo: se usa una sola vez y se quita antes del siguiente arranque.

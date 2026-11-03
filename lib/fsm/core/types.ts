@@ -1,5 +1,6 @@
 import type { TurnNote } from "@/lib/observability/types";
 import type { ReferenciaListaDetalle } from "@/lib/types/referencia-lista-detalle";
+import type { DocumentoApartado } from "@/lib/types/aceptacion-terminos.types";
 import { SendType } from "@/lib/enums/send-type";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { CounterKey } from "@/lib/enums/counter-key";
@@ -13,6 +14,7 @@ export type SlotValue = string | number | boolean | null;
 
 export type SlotTypes = {
   [SlotKey.CITA_HORA_CONFIRM_ID]: string;
+  [SlotKey.CITA_HORA_RESERVA]: string;
   [SlotKey.CITA_ESPECIALIDAD_ID]: string;
   [SlotKey.CITA_BEARER]: string;
   [SlotKey.CITA_DISTRITO]: string;
@@ -79,6 +81,8 @@ export type SlotTypes = {
   [SlotKey.TERMINOS_ACEPTADOS]: boolean;
   [SlotKey.TERMINOS_RESUME]: string;
   [SlotKey.TERMINOS_INTRO_TEXT]: string;
+  [SlotKey.CITA_DOCUMENTO_INTRO_TEXT]: string;
+  [SlotKey.CITA_ESTABLECIMIENTOS_RETENIDOS]: string;
 };
 
 export type Slots = { [K in SlotKey]?: SlotTypes[K] };
@@ -167,14 +171,19 @@ export type SendCtaUrlEffect = {
 
 export type ConsentButtons = [accept: ButtonOption, decline: ButtonOption];
 
+export type ConsentCheck = {
+  id: string;
+  label: string;
+};
+
 export type SendConsentEffect = {
   kind: SendType.CONSENT;
   title: string;
   text: string;
-  content: string;
+  content: readonly DocumentoApartado[];
   buttons: ConsentButtons;
   acceptLabel: string;
-  checkboxLabel?: string;
+  checks: readonly ConsentCheck[];
   reopenLabel: string;
   whatsappText: string;
   withTerminosLink?: true;
@@ -210,8 +219,7 @@ export type QueryEffectKind =
   | "consultar_incidencia"
   | "consulta_cupo_diario"
   | "consulta_reintentos_agotados"
-  | "verificar_consentimiento"
-  | "registrar_consentimiento"
+  | "consultar_aceptacion_terminos"
   | "registrar_aceptacion_terminos";
 
 export type QueryEffect = {

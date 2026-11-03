@@ -1,9 +1,11 @@
-import { IncidenciaButtonId } from "@/lib/enums/incidencia-button-id";
+import { DocumentoAceptacion } from "@/lib/enums/consentimiento/documento-aceptacion";
+import { IncidenciaButtonId } from "@/lib/enums/botones/incidencia-button-id";
 import { EvidenceRejection } from "@/lib/enums/evidence-rejection";
 import { MAX_DESCRIPCION_LENGTH } from "@/lib/constants/limits/incidencia";
 import { CHANNELS } from "@/lib/constants/textos/canales-oficiales";
 import { MENU_ROW_CONSULTAR_INCIDENCIA_TITLE } from "@/lib/constants/textos/menu";
-import type { ConsentButtons } from "@/lib/fsm/core/types";
+import { DATOS_PERSONALES_CHECKBOX_LABEL } from "@/lib/constants/textos/datos-personales";
+import type { ConsentButtons, ConsentCheck } from "@/lib/fsm/core/types";
 
 export type ImagenesRecibidas = {
   recibidas: number;
@@ -94,8 +96,9 @@ export const INCIDENCIA_IDENTIDAD_BUTTONS = [
 ];
 
 export const CONTINUAR_ANONIMO_BUTTONS = [{ id: IncidenciaButtonId.ANONIMO, title: "Continuar anónimo" }];
+export const AUTORIZACION_DENUNCIA_VERSION = "2026-11-01";
 export const AVISO_PRIVACIDAD_TEXT =
-  "Antes de continuar, necesitamos tu autorización para tratar la información que envíes por este canal. El texto, las imágenes y los datos personales que proporciones podrán ser revisados por el personal autorizado del establecimiento o del MINSA, únicamente para evaluar, derivar, investigar y dar seguimiento a tu denuncia.";
+  "Antes de continuar, necesitamos tu autorización para tratar la información que envíes por este canal. El texto, las imágenes y los datos personales que proporciones podrán ser revisados por el personal autorizado del establecimiento o del Minsa, únicamente para evaluar, derivar, investigar y dar seguimiento a tu denuncia.";
 export const CONSENT_QUESTION_TEXT = "¿Autorizas el tratamiento de tus datos?";
 export const CONSENT_TITULO_TEXT = "Autorización de datos";
 export const CONSENT_PROMPT_TEXT = "Para registrar tu denuncia necesitamos tu autorización.";
@@ -111,6 +114,10 @@ export const CONSENT_BUTTONS: ConsentButtons = [
   { id: IncidenciaButtonId.CONSENT_NO, title: "No autorizo" },
 ];
 
+export const AUTORIZACION_DENUNCIA_CHECKS: readonly ConsentCheck[] = [
+  { id: DocumentoAceptacion.DATOS_PERSONALES, label: DATOS_PERSONALES_CHECKBOX_LABEL },
+];
+
 export const ASK_DESCRIPCION_ANONIMO_TEXT = `Entendemos tu preferencia por el anonimato. Cuéntame tu denuncia ${HASTA_MAXIMO_TEXT}.`;
 export const askDescripcionConDocumentoText = (documentoEnmascarado: string): string =>
   `Cuéntame tu denuncia, documento ${documentoEnmascarado} ${HASTA_MAXIMO_TEXT}.`;
@@ -124,18 +131,18 @@ export const descripcionTooShortText = (minimo: number): string =>
 export const UNREADABLE_TEXT_RETRY = "No pudimos leer eso — ¿podrías escribirlo de nuevo?";
 
 export const BORRADOR_BUTTONS = [
-  { id: IncidenciaButtonId.BORRADOR_USAR, title: "Usar así" },
   { id: IncidenciaButtonId.BORRADOR_AGREGAR, title: "Agregar más" },
+  { id: IncidenciaButtonId.BORRADOR_USAR, title: "Usar así" },
 ];
 
 export const borradorConfirmText = (borrador: string): string =>
-  `Esto es lo que escribiste:\n\n«${borrador}»\n\n¿Lo usamos tal cual o quieres agregar más?`;
+  `Recibimos este texto al inicio:\n\n«${borrador}»\n\n¿Quieres agregar más detalles? Si es así, toca *Agregar más*; si no, *Usar así*.`;
 
 export const borradorTooLongText = (actual: number, maximo: number): string =>
   `Con lo que agregaste, tu denuncia tendría ${actual} caracteres; el máximo es ${maximo}. Resúmelo y envíalo de nuevo.`;
 
 export const ASK_BORRADOR_EXTRA_TEXT = "Escribe lo que quieras agregar.";
-export const BORRADOR_QUESTION_TEXT = "¿Usamos tu texto tal cual o quieres agregar más?";
+export const BORRADOR_QUESTION_TEXT = "¿Quieres agregar más detalles o usamos tu texto así?";
 export const fotoRequestText = (tamano: string, cantidad: number): string =>
   [
     "¿Quieres enviar *imágenes* como evidencia? Es *opcional*.",

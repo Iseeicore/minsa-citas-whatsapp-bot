@@ -1,6 +1,5 @@
-import fs from "node:fs";
-import path from "node:path";
 import { describe, expect, it } from "vitest";
+import { leerPadronEess } from "@/tests/support/padron-eess";
 
 import { handle } from "@/lib/fsm/core/handlers";
 import { isQueryEffect } from "@/lib/fsm/core/handlers-shared";
@@ -17,7 +16,7 @@ import { EstablecimientoSearchStatus } from "@/lib/enums/establecimiento-search-
 import { EstablecimientoSearchBy } from "@/lib/enums/establecimiento-search-by";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
 import { AVISO_EMERGENCIA_DENUNCIA_TEXT, ASK_UBICACION_DENUNCIA_TEXT } from "@/lib/constants/textos/incidencia";
-import { answerConsent, consentChecked } from "@/tests/support/incidencia-consent";
+import { CONSULTA_AUTORIZACION_DENUNCIA, answerConsent, consentChecked } from "@/tests/support/incidencia-consent";
 
 const FROM = "sandbox-ubicacion";
 const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
@@ -60,7 +59,7 @@ describe("the way in: QR, text that announces an incidencia, menu and shortcuts"
     const begun = handleFirstContact("Hola quiero presentar una incidencia HOSPITAL NACIONAL DOS DE MAYO - CODIGO-IPRESS 6206", "whatsapp");
 
     expect(begun.session.state).toBe("incidencia_consent_check_pending");
-    expect(queries(begun)).toEqual([{ kind: "verificar_consentimiento", payload: {} }]);
+    expect(queries(begun)).toEqual([CONSULTA_AUTORIZACION_DENUNCIA]);
     expect(sent(begun)).toEqual([]);
 
     const result = answerConsent(begun);
@@ -162,15 +161,13 @@ describe("the way in: QR, text that announces an incidencia, menu and shortcuts"
   });
 
   it("the QR message of every one of the 434 establecimientos goes to the lookup by its own code", () => {
-    const padron: { nombre: string; codigo_renipress: string }[] = JSON.parse(
-      fs.readFileSync(path.join(process.cwd(), "prisma", "seeds", "eess", "establecimientos.json"), "utf8"),
-    );
+    const padron = leerPadronEess();
     for (const fila of padron) {
       const message = `Hola quiero presentar una incidencia ${fila.nombre} - CODIGO-IPRESS ${fila.codigo_renipress}`;
       expect(isEmergency(textoDeLaPersona(message)), fila.nombre).toBe(false);
       expect(evaluateLexicalGuard(textoDeLaPersona(message)).action, fila.nombre).toBe("ALLOW");
       const begun = handleFirstContact(message, "whatsapp");
-      expect(queries(begun), fila.nombre).toEqual([{ kind: "verificar_consentimiento", payload: {} }]);
+      expect(queries(begun), fila.nombre).toEqual([CONSULTA_AUTORIZACION_DENUNCIA]);
       expect(queries(answerConsent(begun)), fila.nombre).toEqual([
         { kind: "buscar_establecimiento", payload: { codigo: fila.codigo_renipress } },
       ]);
@@ -443,12 +440,12 @@ describe("what the person already wrote: use it or add more", () => {
   const story = "Me cobraron sin recibo en la ventanilla de admisión.";
   const withDraft = (state: Session["state"]) => at(state, { [SlotKey.INCIDENCIA_BORRADOR]: story });
 
-  it("when the relato is asked, a usable draft is shown with «Usar así» and «Agregar más»", () => {
+  it("when the relato is asked, the first message is shown as received with «Agregar más» first and «Usar así»", () => {
     const afterIdentity = handle(withDraft("incidencia_identity_choice"), tap("incidencia_anonimo"));
 
     expect(afterIdentity.session.state).toBe("incidencia_confirm_borrador");
-    expect((sent(afterIdentity)[0] as { text: string }).text).toContain(`«${story}»`);
-    expect(sent(afterIdentity)[0]).toMatchObject({ buttons: [{ id: "incidencia_borrador_usar" }, { id: "incidencia_borrador_agregar" }] });
+    expect((sent(afterIdentity)[0] as { text: string }).text).toContain(`Recibimos este texto al inicio:\n\n«${story}»`);
+    expect(sent(afterIdentity)[0]).toMatchObject({ buttons: [{ id: "incidencia_borrador_agregar" }, { id: "incidencia_borrador_usar" }] });
   });
 
   it("a draft that is too short or is noise is dropped and the relato is asked", () => {
