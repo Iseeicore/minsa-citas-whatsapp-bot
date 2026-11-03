@@ -1,5 +1,6 @@
 export enum SlotKey {
   CITA_HORA_CONFIRM_ID = "citaHoraConfirmId",
+  CITA_HORA_RESERVA = "citaHoraReserva",
   CITA_ESPECIALIDAD_ID = "citaEspecialidadId",
   CITA_BEARER = "citaBearer",
   CITA_DISTRITO = "citaDistrito",
@@ -66,4 +67,6 @@ export enum SlotKey {
   TERMINOS_ACEPTADOS = "terminosAceptados",
   TERMINOS_RESUME = "terminosResume",
   TERMINOS_INTRO_TEXT = "terminosIntroText",
+  CITA_DOCUMENTO_INTRO_TEXT = "citaDocumentoIntroText",
+  CITA_ESTABLECIMIENTOS_RETENIDOS = "citaEstablecimientosRetenidos",
 }

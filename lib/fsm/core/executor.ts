@@ -7,6 +7,7 @@ import { configuredLlmProvider, lookupLlmClient } from "@/lib/fsm/parsing/ai/llm
 import { handle } from "@/lib/fsm/core/handlers";
 import { isQueryEffect } from "@/lib/fsm/core/handlers-shared";
 import { bookAppointment } from "@/lib/integrations/minsa/booking";
+import { waitBeforeBookingRetry } from "@/lib/integrations/minsa/booking-retry";
 import { listEspecialidades, listEstablecimientos, listFechas, listHoras, searchUbigeo } from "@/lib/integrations/minsa/catalog";
 import { formatFechaForApi, formatHoraCita } from "@/lib/integrations/minsa/format";
 import { validateUser, verifyCode } from "@/lib/integrations/minsa/identity";
@@ -17,12 +18,14 @@ import type { ExternalService } from "@/lib/observability/types";
 import { getSession, saveSession } from "@/lib/fsm/session/session-store";
 import { withTurnLock, type TurnLock } from "@/lib/fsm/session/turn-lock";
 import { serviceCatalog } from "@/lib/services/service-catalog";
+import type { BotService } from "@/lib/services/bot-service";
 import { QueryKind } from "@/lib/enums/query-kind";
 import type {
   HandleEvent,
   HandlerResult,
   InboundEvent,
   QueryEffect,
+  QueryEffectKind,
   QueryResultEvent,
   SendEffect,
   SendOutcome,
@@ -31,7 +34,17 @@ import type {
 import { SlotKey } from "@/lib/enums/slot-key";
 import { SessionState } from "@/lib/enums/session-state";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
-import { payloadText, requirePayloadChannel, requirePayloadText, requireSlotText } from "@/lib/fsm/core/slot-readers";
+import {
+  payloadText,
+  requirePayloadChannel,
+  requirePayloadDocumentos,
+  requirePayloadFlujo,
+  requirePayloadText,
+  requireSlotText,
+} from "@/lib/fsm/core/slot-readers";
+import { VerifyCodeStatus } from "@/lib/enums/verify-code-status";
+import { saveDniVerificado } from "@/lib/usuario/dni-verificado";
+import { getDniVerificadoStore } from "@/lib/composition/stores";
 import type { ConsultaIncidencia } from "@/lib/types/consulta-incidencia.types";
 import { ResultadoIntentoConsulta } from "@/lib/enums/resultado-intento-consulta";
 import { MissingSlotError } from "@/lib/errors/missing-slot-error";
@@ -135,6 +148,16 @@ export async function runTurnUnlocked(from: string, event: InboundEvent, hooks?:
   });
 }
 
+const ACEPTACION_QUERY_KINDS: ReadonlySet<QueryEffectKind> = new Set([
+  QueryKind.CONSULTAR_ACEPTACION_TERMINOS,
+  QueryKind.REGISTRAR_ACEPTACION_TERMINOS,
+]);
+
+function ownerOf(effect: QueryEffect): BotService | undefined {
+  if (!ACEPTACION_QUERY_KINDS.has(effect.kind)) return serviceCatalog.forQuery(effect.kind);
+  return serviceCatalog.forFlujoAceptacion(requirePayloadFlujo(effect.payload, effect.kind));
+}
+
 function serviceFor(kind: QueryEffect["kind"]): ExternalService {
   switch (kind) {
     case QueryKind.INCIDENCIA_REGISTER:
@@ -142,8 +165,7 @@ function serviceFor(kind: QueryEffect["kind"]): ExternalService {
     case QueryKind.CONSULTA_CUPO_DIARIO:
     case QueryKind.CONSULTA_REINTENTOS_AGOTADOS:
     case QueryKind.BUSCAR_ESTABLECIMIENTO:
-    case QueryKind.VERIFICAR_CONSENTIMIENTO:
-    case QueryKind.REGISTRAR_CONSENTIMIENTO:
+    case QueryKind.CONSULTAR_ACEPTACION_TERMINOS:
     case QueryKind.REGISTRAR_ACEPTACION_TERMINOS:
       return "database";
     case QueryKind.ANALYZE_MAIN_MENU_INTENT:
@@ -171,7 +193,7 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
   const bearer = () => requireSlotText(session.slots, SlotKey.CITA_BEARER, effect.kind);
   const required = (key: string) => requirePayloadText(effect.payload, key, effect.kind);
 
-  const owner = serviceCatalog.forQuery(effect.kind);
+  const owner = ownerOf(effect);
   if (owner && !owner.isEnabled()) throw new DisabledServiceQueryError(effect.kind, owner.id);
 
   switch (effect.kind) {
@@ -213,23 +235,6 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
       );
     }
 
-    case QueryKind.VERIFICAR_CONSENTIMIENTO: {
-      const [{ tieneConsentimientoAceptado }, { getConsentimientoStore }] = await Promise.all([
-        import("@/lib/recepcion/repositorio"),
-        import("@/lib/composition/stores"),
-      ]);
-      return { aceptado: await tieneConsentimientoAceptado(from, getConsentimientoStore()) };
-    }
-
-    case QueryKind.REGISTRAR_CONSENTIMIENTO: {
-      const [{ marcarConsentimientoAceptado }, { getConsentimientoStore }] = await Promise.all([
-        import("@/lib/recepcion/repositorio"),
-        import("@/lib/composition/stores"),
-      ]);
-      await marcarConsentimientoAceptado(from, getConsentimientoStore());
-      return { ok: true };
-    }
-
     case QueryKind.REGISTRAR_ACEPTACION_TERMINOS: {
       const [{ saveAceptacionTerminos }, { getAceptacionTerminosStore }] = await Promise.all([
         import("@/lib/terminos/aceptacion-terminos"),
@@ -239,7 +244,23 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
         {
           waId: from,
           canal: requirePayloadChannel(effect.payload, effect.kind),
-          version: payloadText(effect.payload, "version"),
+          flujo: requirePayloadFlujo(effect.payload, effect.kind),
+          documentos: requirePayloadDocumentos(effect.payload, effect.kind),
+        },
+        getAceptacionTerminosStore(),
+      );
+    }
+
+    case QueryKind.CONSULTAR_ACEPTACION_TERMINOS: {
+      const [{ findAceptacionTerminos }, { getAceptacionTerminosStore }] = await Promise.all([
+        import("@/lib/terminos/aceptacion-terminos"),
+        import("@/lib/composition/stores"),
+      ]);
+      return findAceptacionTerminos(
+        {
+          waId: from,
+          flujo: requirePayloadFlujo(effect.payload, effect.kind),
+          documentos: requirePayloadDocumentos(effect.payload, effect.kind),
         },
         getAceptacionTerminosStore(),
       );
@@ -248,8 +269,12 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
     case QueryKind.VALIDATE_USER:
       return validateUser(required("numeroDocumento"), effect.payload.tipoDocumento as TipoDocumento);
 
-    case QueryKind.VERIFY_CODE:
-      return verifyCode(required("twofaId"), required("code"));
+    case QueryKind.VERIFY_CODE: {
+      const verified = await verifyCode(required("twofaId"), required("code"));
+      if (verified.status === VerifyCodeStatus.VERIFIED)
+        await saveDniVerificado(from, payloadText(effect.payload, "numeroDocumento"), getDniVerificadoStore());
+      return verified;
+    }
 
     case QueryKind.ANALYZE_MAIN_MENU_INTENT:
       return analyzeMainMenuIntent(payloadText(effect.payload, "text"), lookupLlmClient());
@@ -288,6 +313,7 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
       return listHoras(required("codEess"), required("especialidadId"), formatFechaForApi(required("fecha")), bearer());
 
     case QueryKind.BOOK_APPOINTMENT:
+      if (isFiniteNumber(effect.payload.retryAttempt)) await waitBeforeBookingRetry(effect.payload.retryAttempt);
       return bookAppointment(
         {
           codigoRenipress: required("codigoRenipress"),

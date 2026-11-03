@@ -1,8 +1,9 @@
-import { ListPageButtonId } from "@/lib/enums/list-page-button-id";
-import { HoraPageButtonId } from "@/lib/enums/hora-page-button-id";
-import { ReferenciaActionButtonId } from "@/lib/enums/referencia-action-button-id";
-import { OtherDistritoButtonId } from "@/lib/enums/other-distrito-button-id";
-import { TerminosButtonId } from "@/lib/enums/terminos-button-id";
+import { ListPageButtonId } from "@/lib/enums/botones/list-page-button-id";
+import { HoraPageButtonId } from "@/lib/enums/botones/hora-page-button-id";
+import { ReferenciaActionButtonId } from "@/lib/enums/botones/referencia-action-button-id";
+import { OtherDistritoButtonId } from "@/lib/enums/botones/other-distrito-button-id";
+import { TerminosButtonId } from "@/lib/enums/botones/terminos-button-id";
+import { CuentaMinsaButtonId } from "@/lib/enums/botones/cuenta-minsa-button-id";
 
 export const REFERENCE_PAGE_ANSWERS: ReadonlyMap<string, ListPageButtonId | HoraPageButtonId> = new Map<
   string,
@@ -26,6 +27,7 @@ export const CONSULTA_REFERENCIAS_ACTION_ANSWERS: ReadonlyMap<string, Referencia
 export const TERMINOS_ANSWERS: ReadonlyMap<string, TerminosButtonId> = new Map<string, TerminosButtonId>([
   ["1", TerminosButtonId.ACCEPT],
   ["ACEPTO", TerminosButtonId.ACCEPT],
+  ["ACEPTO AMBOS", TerminosButtonId.ACCEPT],
   ["SI ACEPTO", TerminosButtonId.ACCEPT],
   ["SI, ACEPTO", TerminosButtonId.ACCEPT],
   ["ACEPTO.", TerminosButtonId.ACCEPT],
@@ -35,6 +37,12 @@ export const TERMINOS_ANSWERS: ReadonlyMap<string, TerminosButtonId> = new Map<s
   ["NO ACEPTO.", TerminosButtonId.DECLINE],
   ["NO, NO ACEPTO", TerminosButtonId.DECLINE],
   ["NO ACEPTAR", TerminosButtonId.DECLINE],
+]);
+
+export const CUENTA_MINSA_ANSWERS: ReadonlyMap<string, CuentaMinsaButtonId> = new Map<string, CuentaMinsaButtonId>([
+  ["YA CUENTO CON UNA", CuentaMinsaButtonId.TIENE],
+  ["NO CUENTO CON UNA", CuentaMinsaButtonId.NO_TIENE],
+  ["NO DESEO CONTINUAR", CuentaMinsaButtonId.NO_CONTINUAR],
 ]);
 
 export const CITA_KEYWORD = "CITA";
@@ -189,7 +197,9 @@ export const OTHER_ESPECIALIDAD_ANSWERS = new Set([
   "CAMBIAR DE ESPECIALIDAD",
   "SI OTRA ESPECIALIDAD",
 ]);
-export const DUPLICATE_EXIT_ANSWERS = new Set(["SALIR", "NO SALIR"]);
+export const DUPLICATE_EXIT_ANSWERS = new Set(["SALIR", "NO SALIR", "TERMINAR"]);
+export const BOOKING_EXIT_ANSWERS = new Set(["TERMINAR", "SALIR", "NO SALIR", "FINALIZAR"]);
+export const BOOKING_RETRY_ANSWERS = new Set(["REINTENTAR", "INTENTAR DE NUEVO", "VOLVER A INTENTAR", "INTENTAR OTRA VEZ", "OTRA VEZ"]);
 export const CHANGE_DISTRICT_ANSWERS = new Set(["CAMBIAR", "CAMBIAR DE DISTRITO", "OTRO DISTRITO", "OTRO", "BUSCAR OTRO DISTRITO"]);
 export const OTHER_SEDE_ANSWERS = new Set(["OTRA SEDE", "OTRA", "NO"]);
 
@@ -199,7 +209,11 @@ export const NO_ESTABLECIMIENTOS_ANSWERS: ReadonlyMap<string, OtherDistritoButto
   ["OTRA", OtherDistritoButtonId.OTHER_ESPECIALIDAD],
   ["OTRA ESPECIALIDAD", OtherDistritoButtonId.OTHER_ESPECIALIDAD],
   ["ELEGIR OTRA ESPECIALIDAD", OtherDistritoButtonId.OTHER_ESPECIALIDAD],
-  ["3", OtherDistritoButtonId.NO],
+  ["3", OtherDistritoButtonId.BACK],
+  ["ATRAS", OtherDistritoButtonId.BACK],
+  ["VOLVER", OtherDistritoButtonId.BACK],
+  ["REGRESAR", OtherDistritoButtonId.BACK],
+  ["4", OtherDistritoButtonId.NO],
 ]);
 
 export const CHANGE_DATE_ANSWERS = new Set([

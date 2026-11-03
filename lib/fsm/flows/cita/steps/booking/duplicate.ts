@@ -14,7 +14,7 @@ import {
 import { isReferenceAppointment } from "@/lib/fsm/flows/cita/steps/booking/referencia-seleccionada";
 import { startNewAppointment } from "@/lib/fsm/flows/referencia/new-appointment";
 import type { HandlerResult, InboundEvent, Session } from "@/lib/fsm/core/types";
-import { DuplicateButtonId } from "@/lib/enums/duplicate-button-id";
+import { DuplicateButtonId } from "@/lib/enums/botones/duplicate-button-id";
 import { Confirmation } from "@/lib/enums/confirmation";
 import { InboundEventType } from "@/lib/enums/inbound-event-type";
 import { QueryKind } from "@/lib/enums/query-kind";
@@ -69,20 +69,25 @@ export function withDiscardedEspecialidad(slots: Session["slots"]): Session["slo
   };
 }
 
-export function offerOtherEspecialidad(session: Session): HandlerResult {
-  if (isReferenceAppointment(session)) {
-    return withLeadingText(startNewAppointment(session), REFERENCIA_DUPLICATE_TEXT);
-  }
+export function toOtherEspecialidadChoice(session: Session): Session {
   const next = cloneSession(session);
-  const name = next.slots[SlotKey.CITA_ESPECIALIDAD_NOMBRE]
-    ? `*${String(next.slots[SlotKey.CITA_ESPECIALIDAD_NOMBRE])}*`
-    : THAT_ESPECIALIDAD_TEXT;
-
   next.slots = withDiscardedEspecialidad(next.slots);
   for (const slot of BOOKING_BOUND_SLOTS) delete next.slots[slot];
   delete next.counters[CounterKey.CITA_HORA_PAGE];
   delete next.counters[CounterKey.CITA_BOOKING_FAILURES];
+  delete next.counters[CounterKey.CITA_ALREADY_BOOKED_REJECTIONS];
   next.state = SessionState.CITA_AWAITING_DUPLICATE_CHOICE;
+  return next;
+}
+
+export function offerOtherEspecialidad(session: Session): HandlerResult {
+  if (isReferenceAppointment(session)) {
+    return withLeadingText(startNewAppointment(session), REFERENCIA_DUPLICATE_TEXT);
+  }
+  const name = session.slots[SlotKey.CITA_ESPECIALIDAD_NOMBRE]
+    ? `*${String(session.slots[SlotKey.CITA_ESPECIALIDAD_NOMBRE])}*`
+    : THAT_ESPECIALIDAD_TEXT;
+  const next = toOtherEspecialidadChoice(session);
 
   return withNote(buildResult(next, [questionButtons(duplicateActiveText(name))]), {
     kind: "booking_rejected",

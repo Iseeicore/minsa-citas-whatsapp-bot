@@ -48,7 +48,7 @@ describe("toda petición del documento dice solo «número de documento»", () =
     };
     const reply = firstText(handleAwaitingFlowStart(session, SessionChannel.WHATSAPP));
 
-    expect(reply).toBe("Ingresa tu número de documento.");
+    expect(reply).toBe("Ingrese su número de documento.");
     expect(reply).not.toMatch(AMOUNT_OR_TYPE);
   });
 

@@ -1,5 +1,7 @@
 export enum CounterKey {
   CITA_BOOKING_FAILURES = "citaBookingFailures",
+  CITA_ALREADY_BOOKED_REJECTIONS = "citaAlreadyBookedRejections",
+  CITA_BOOKING_RETRIES = "citaBookingRetries",
   CITA_HORA_PAGE = "citaHoraPage",
   CITA_OTP_ATTEMPTS = "citaOtpAttempts",
   CITA_REGISTRATION_CHECKS = "citaRegistrationChecks",
@@ -9,6 +11,8 @@ export enum CounterKey {
   CITA_ESTABLECIMIENTOS_TOTAL_PAGES = "citaEstablecimientosTotalPages",
   CITA_ESTABLECIMIENTOS_EMPTY_SKIPS = "citaEstablecimientosEmptySkips",
   CITA_ESTABLECIMIENTOS_BACK_FROM_PAGE = "citaEstablecimientosBackFromPage",
+  CITA_ESTABLECIMIENTOS_FIRST_PAGE = "citaEstablecimientosFirstPage",
+  CITA_ESTABLECIMIENTOS_NEXT_PAGE = "citaEstablecimientosNextPage",
   INCIDENCIA_UBICACION_INTENTOS = "incidenciaUbicacionIntentos",
   CONSULTA_INTENTOS_CODIGO = "consultaIntentosCodigo",
   CONSULTA_INTENTOS_ESTABLECIMIENTO = "consultaIntentosEstablecimiento",

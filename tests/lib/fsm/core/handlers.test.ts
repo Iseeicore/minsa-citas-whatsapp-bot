@@ -5,6 +5,7 @@ import type { InboundEvent, SendEffect, Session } from "@/lib/fsm/core/types";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { RESPECT_REMINDER_TEXT, INSTITUTIONAL_WARNING_TEXT } from "@/lib/constants/textos/seguridad";
 import { answerConsent } from "@/tests/support/incidencia-consent";
+import { confirmCuentaMinsa } from "@/tests/support/cuenta-minsa";
 
 const FROM = "sandbox-test";
 
@@ -38,7 +39,7 @@ function hasQuery(result: ReturnType<typeof handle>): boolean {
 
 function onlyChecksConsent(result: ReturnType<typeof handle>): boolean {
   const kinds = result.effects.filter(isQueryEffect).map((effect) => effect.kind);
-  return kinds.length === 1 && kinds[0] === "verificar_consentimiento";
+  return kinds.length === 1 && kinds[0] === "consultar_aceptacion_terminos";
 }
 
 describe("main_menu — lexical guard routing", () => {
@@ -58,7 +59,7 @@ describe("main_menu — lexical guard routing", () => {
   });
 
   it("aggression with cita intent: warns and continues into the Cita flow without AI", () => {
-    const result = handle(sessionAt("main_menu"), text("cojudos denme una cita"));
+    const result = confirmCuentaMinsa(handle(sessionAt("main_menu"), text("cojudos denme una cita")));
 
     expect(result.session.state).toBe("cita_awaiting_dni");
     expect(hasQuery(result)).toBe(false);
@@ -148,7 +149,7 @@ describe("terminal re-entry", () => {
     const result = handle(sessionAt("cita_booked"), text("Hola"));
 
     expect(result.session.state).toBe("main_menu");
-    expect(sentEffects(result).map((effect) => effect.kind)).toEqual(["send_cta_url"]);
+    expect(sentEffects(result).map((effect) => effect.kind)).toEqual(["send_buttons"]);
   });
 
   it("any other clean message after a finished cita gets the menu, not the welcome", () => {
@@ -212,7 +213,7 @@ describe("bypass — states where the guard must never run", () => {
 
 describe("main_menu — numeric shortcut", () => {
   it.each(["1", " 1 ", "1\n"])("%j goes straight to the Cita flow without reprinting the menu", (message) => {
-    const result = handle(sessionAt("main_menu"), text(message));
+    const result = confirmCuentaMinsa(handle(sessionAt("main_menu"), text(message)));
 
     expect(result.session.state).toBe("cita_awaiting_dni");
     expect(hasQuery(result)).toBe(false);

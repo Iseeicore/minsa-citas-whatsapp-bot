@@ -1,5 +1,5 @@
 import { noPudimosLeerText, NO_SALIR_BUTTON_TEXT } from "@/lib/constants/textos/comunes";
-import { OtherDistritoButtonId } from "@/lib/enums/other-distrito-button-id";
+import { OtherDistritoButtonId } from "@/lib/enums/botones/other-distrito-button-id";
 import { SALIR_BUTTON_TEXT } from "@/lib/constants/textos/cita-referencia";
 
 export const ASK_DISTRITO_TEXT = 'Cuéntanos en qué distrito buscas atención (ej. "Miraflores").';
@@ -26,7 +26,7 @@ export const UNRECOGNIZED_DISTRITO_TEXT = "No reconocimos ese distrito. Por favo
 export const NATIONAL_REDIRECT_BUTTON_TEXT = "Cita Nivel Global";
 
 export const nationalRedirectForText = (places: string): string =>
-  `Por ahora estamos en una etapa inicial y el agendamiento automático por este canal solo está disponible en ${places}. Para tu distrito, continúa tu cita a nivel nacional en MINSA Responde.`;
+  `Por ahora estamos en una etapa inicial y el agendamiento automático por este canal solo está disponible en ${places}. Para tu distrito, continúa tu cita a nivel nacional en Minsa Responde.`;
 
 export const OTHER_DISTRITO_QUESTION_TEXT = "¿Deseas buscar en otro distrito cercano?\n\n[1] Sí, buscar otro distrito\n[2] No, salir";
 export const noCoverageText = (what: string, where: string): string =>
@@ -51,8 +51,10 @@ export const OTHER_DISTRITO_BUTTONS = [
 
 export const OTRO_DISTRITO_BUTTON_TEXT = "Otro distrito";
 export const OTRA_ESPECIALIDAD_BUTTON_TEXT = "Otra especialidad";
-export const NO_ESTABLECIMIENTOS_BUTTONS = [
+export const ATRAS_BUTTON_TEXT = "Atrás";
+export const NO_ESTABLECIMIENTOS_ROWS = [
   { id: OtherDistritoButtonId.YES, title: OTRO_DISTRITO_BUTTON_TEXT },
   { id: OtherDistritoButtonId.OTHER_ESPECIALIDAD, title: OTRA_ESPECIALIDAD_BUTTON_TEXT },
+  { id: OtherDistritoButtonId.BACK, title: ATRAS_BUTTON_TEXT },
   { id: OtherDistritoButtonId.NO, title: SALIR_BUTTON_TEXT },
 ];

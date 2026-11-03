@@ -1,6 +1,10 @@
 export enum SessionState {
   AWAITING_FLOW_START = "awaiting_flow_start",
   CITA_ABANDONED = "cita_abandoned",
+  CITA_AWAITING_ALREADY_BOOKED_CHOICE = "cita_awaiting_already_booked_choice",
+  CITA_AWAITING_BOOKING_RETRY = "cita_awaiting_booking_retry",
+  CITA_AWAITING_CUENTA_MINSA = "cita_awaiting_cuenta_minsa",
+  CITA_AWAITING_CUENTA_MINSA_CREADA = "cita_awaiting_cuenta_minsa_creada",
   CITA_AWAITING_DEPARTAMENTO = "cita_awaiting_departamento",
   CITA_AWAITING_DISTRITO = "cita_awaiting_distrito",
   CITA_AWAITING_DISTRITO_AI = "cita_awaiting_distrito_ai",
@@ -47,6 +51,7 @@ export enum SessionState {
   CITA_REGISTRATION_WAIT = "cita_registration_wait",
   CITA_SELECTION_HINTS_PENDING = "cita_selection_hints_pending",
   CITA_TERMINOS_DECLINED = "cita_terminos_declined",
+  CITA_TERMINOS_LOOKUP_PENDING = "cita_terminos_lookup_pending",
   CITA_TERMINOS_REGISTER_PENDING = "cita_terminos_register_pending",
   CITA_UBIGEO_PENDING = "cita_ubigeo_pending",
   CITA_VALIDATE_PENDING = "cita_validate_pending",
