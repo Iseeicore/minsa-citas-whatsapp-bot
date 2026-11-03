@@ -4,7 +4,7 @@
 DO $$
 BEGIN
   IF (SELECT count(*) FROM catalogo.establecimiento_salud WHERE codigo_renipress IN ('6206', '5946', '5614')) < 3 THEN
-    RAISE EXCEPTION 'Faltan los establecimientos 6206, 5946 y 5614: carga primero seeds/eess/cargar_establecimientos.sql';
+    RAISE EXCEPTION 'Faltan los establecimientos 6206, 5946 y 5614: corre primero npm run db:seed:eess';
   END IF;
 END $$;
 

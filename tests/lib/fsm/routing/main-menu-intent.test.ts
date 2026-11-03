@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { analyzeMainMenuIntent } from "@/lib/fsm/parsing/ai/main-menu-intent";
 import { extractCitaHints } from "@/lib/fsm/flows/cita/parsing/cita-hints";
 import { configureLogger } from "@/lib/observability/logger";
@@ -10,9 +10,10 @@ import type { HandlerResult, InboundEvent, QueryResultEvent, SendEffect, Session
 import { SlotKey } from "@/lib/enums/slot-key";
 import { CounterKey } from "@/lib/enums/counter-key";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
+import { lookupLlmClient } from "@/lib/fsm/parsing/ai/llm-registry";
 
 const FROM = "sandbox-main-menu";
-const text = (value: string): InboundEvent => ({ from: FROM, type: "text", text: value });
+const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
 const menu = (slots: Session["slots"] = {}): Session => ({ state: "main_menu", slots, counters: {} });
 
 const queries = (result: HandlerResult) => result.effects.filter(isQueryEffect);
@@ -65,6 +66,7 @@ describe("an explicit cita request typed in the main menu", () => {
 
 describe("when the AI is used and answers cita", () => {
   const aiAnswer = (result: unknown): QueryResultEvent => ({
+    channel: "whatsapp",
     from: FROM,
     type: InternalEventType.QUERY_RESULT,
     queryKind: "analyze_main_menu_intent",
@@ -103,6 +105,7 @@ describe("noise-looking text: silenced before ever asking the AI", () => {
   it("unclear from the AI (real ambiguous text, not noise) keeps today's behavior: shows the menu", () => {
     const pending: Session = { state: "main_menu_intent_pending", slots: {}, counters: {} };
     const result = handle(pending, {
+      channel: "whatsapp",
       from: FROM,
       type: InternalEventType.QUERY_RESULT,
       queryKind: "analyze_main_menu_intent",
@@ -121,6 +124,11 @@ describe("analyzeMainMenuIntent against a real model", () => {
     restoreLogger = configureLogger({ sink: (_level, line) => lines.push(line), level: "info" });
     return lines;
   };
+
+  beforeEach(() => {
+    vi.stubEnv("GOOGLE_AI_MODEL", "test-model");
+    vi.stubEnv("GOOGLE_AI_BASE_URL", "https://ai.example.test/v1");
+  });
 
   afterEach(() => {
     restoreLogger?.();
@@ -144,7 +152,7 @@ describe("analyzeMainMenuIntent against a real model", () => {
       geminiReplying(JSON.stringify({ intent: "CITA", especialidad: "Medicina General", distrito: "San Juan de Lurigancho", detalle: "" })),
     );
 
-    await expect(analyzeMainMenuIntent(FIELD_TEST_MESSAGE)).resolves.toEqual({
+    await expect(analyzeMainMenuIntent(FIELD_TEST_MESSAGE, lookupLlmClient())).resolves.toEqual({
       intent: "cita",
       especialidad: "Medicina General",
       distrito: "San Juan de Lurigancho",
@@ -156,7 +164,7 @@ describe("analyzeMainMenuIntent against a real model", () => {
     vi.stubGlobal("fetch", geminiReplying("", 403));
     const lines = captureLogs();
 
-    await expect(analyzeMainMenuIntent(FIELD_TEST_MESSAGE)).resolves.toEqual({ intent: "unclear" });
+    await expect(analyzeMainMenuIntent(FIELD_TEST_MESSAGE, lookupLlmClient())).resolves.toEqual({ intent: "unclear" });
 
     const fallbacks = lines.map((line) => JSON.parse(line)).filter((record) => record.event === "ai.fallback");
     expect(fallbacks).toHaveLength(1);
@@ -170,7 +178,7 @@ describe("analyzeMainMenuIntent against a real model", () => {
     vi.stubGlobal("fetch", geminiReplying(JSON.stringify({ intent: "unclear", detalle: "" })));
     const lines = captureLogs();
 
-    await expect(analyzeMainMenuIntent("hola")).resolves.toEqual({ intent: "unclear" });
+    await expect(analyzeMainMenuIntent("hola", lookupLlmClient())).resolves.toEqual({ intent: "unclear" });
     expect(lines.map((line) => JSON.parse(line)).some((record) => record.event === "ai.fallback")).toBe(false);
   });
 });
@@ -195,7 +203,7 @@ describe("«Continuar» after the institutional warning", () => {
   );
 
   it("still works with the button", () => {
-    const result = handle(warned(), { from: FROM, type: "button", listId: "continuar_menu" });
+    const result = handle(warned(), { channel: "whatsapp", from: FROM, type: "button", listId: "continuar_menu" });
 
     expect(sent(result)[0].kind).toBe("send_interactive_list");
   });
@@ -243,6 +251,7 @@ describe("a flow that ended in an error", () => {
 
   it("does not keep MINSA's token once it is closed", () => {
     const closed = handle(rejected(), {
+      channel: "whatsapp",
       from: FROM,
       type: InternalEventType.QUERY_RESULT,
       queryKind: "book_appointment",
@@ -255,6 +264,7 @@ describe("a flow that ended in an error", () => {
 
   it("starts the next message from a clean main_menu", () => {
     const closed = handle(rejected(), {
+      channel: "whatsapp",
       from: FROM,
       type: InternalEventType.QUERY_RESULT,
       queryKind: "book_appointment",

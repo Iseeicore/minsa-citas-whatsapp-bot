@@ -27,28 +27,38 @@ const TEXT_DECLARATION_SUFFIXES = ["_TEXT", "_BUTTONS", "_PROMPT"];
 
 const ALLOWED_INSIDE_FSM: ReadonlyArray<{ file: string; snippet: string; reason: string }> = [
   {
-    file: "lib/fsm/parsing/ai/main-menu-intent.ts",
+    file: "lib/fsm/parsing/ai/ai-fallback.ts",
     snippet: "request failed ()",
     reason: "motivo que va al log ai.fallback, no al ciudadano",
   },
   {
-    file: "lib/fsm/parsing/ai/main-menu-intent.ts",
+    file: "lib/fsm/parsing/ai/ai-fallback.ts",
     snippet: "HTTP  from model ",
     reason: "motivo que va al log ai.fallback, no al ciudadano",
   },
   {
-    file: "lib/fsm/parsing/ai/main-menu-intent.ts",
+    file: "lib/fsm/parsing/ai/ai-fallback.ts",
     snippet: "no text in the response",
     reason: "motivo que va al log ai.fallback, no al ciudadano",
   },
   {
-    file: "lib/fsm/parsing/ai/main-menu-intent.ts",
+    file: "lib/fsm/parsing/ai/ai-fallback.ts",
     snippet: "response was not valid JSON",
     reason: "motivo que va al log ai.fallback, no al ciudadano",
   },
   {
-    file: "lib/fsm/parsing/ai/main-menu-intent.ts",
-    snippet: "response was not valid JSON",
+    file: "lib/fsm/parsing/ai/ai-fallback.ts",
+    snippet: "no model configured",
+    reason: "motivo que va al log ai.fallback, no al ciudadano",
+  },
+  {
+    file: "lib/fsm/parsing/ai/ai-fallback.ts",
+    snippet: "no base URL configured",
+    reason: "motivo que va al log ai.fallback, no al ciudadano",
+  },
+  {
+    file: "lib/fsm/parsing/ai/ai-fallback.ts",
+    snippet: "provider  is not registered",
     reason: "motivo que va al log ai.fallback, no al ciudadano",
   },
   {
@@ -77,7 +87,8 @@ function sourceFiles(folder: string): string[] {
     .sort();
 }
 
-function parse(file: string, content = fs.readFileSync(path.join(ROOT, file), "utf8")): ts.SourceFile {
+function parse(file: string): ts.SourceFile {
+  const content = fs.readFileSync(path.join(ROOT, file), "utf8");
   return ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true);
 }
 
@@ -143,15 +154,10 @@ function literalsHandedToTheCitizen(file: string): string[] {
     .map((node) => `${file}: ${staticText(node).slice(0, SNIPPET_LENGTH)}`);
 }
 
-function isExported(statement: ts.VariableStatement): boolean {
-  return statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword) ?? false;
-}
-
-function exportedTextDeclarations(file: string, content?: string): string[] {
-  const source = parse(file, content);
+function textDeclarations(file: string): string[] {
+  const source = parse(file);
   return source.statements
     .filter(ts.isVariableStatement)
-    .filter(isExported)
     .flatMap((statement) => statement.declarationList.declarations.map((declaration) => declaration.name.getText(source)))
     .filter((name) => TEXT_DECLARATION_SUFFIXES.some((suffix) => name.endsWith(suffix)))
     .map((name) => `${file}: ${name}`);
@@ -179,15 +185,8 @@ describe("ubicación de los textos al ciudadano y de los prompts", () => {
     expect(sourceFiles(FSM_FOLDER).flatMap(literalsHandedToTheCitizen)).toEqual([]);
   });
 
-  it("ningún módulo de lib/fsm exporta textos, botones ni prompts", () => {
-    expect(sourceFiles(FSM_FOLDER).flatMap((file) => exportedTextDeclarations(file))).toEqual([]);
-  });
-
-  it("un texto de un solo archivo de lib/fsm vive ahí sin exportarse; exportado vuelve a fallar", () => {
-    const file = "lib/fsm/flows/ejemplo.ts";
-
-    expect(exportedTextDeclarations(file, 'const AVISO_TEXT = "Solo lo usa este archivo.";')).toEqual([]);
-    expect(exportedTextDeclarations(file, 'export const AVISO_TEXT = "Lo usan varios archivos.";')).toEqual([`${file}: AVISO_TEXT`]);
+  it("ningún módulo de lib/fsm declara textos, botones ni prompts", () => {
+    expect(sourceFiles(FSM_FOLDER).flatMap(textDeclarations)).toEqual([]);
   });
 
   it("las carpetas de textos y de prompts no tienen archivo índice", () => {

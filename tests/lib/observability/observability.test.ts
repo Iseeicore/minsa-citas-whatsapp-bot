@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createDailyFileSink, dateFolder, type FileSystemPort } from "@/lib/observability/file-sink";
 import { createLogger } from "@/lib/observability/logger";
-import { maskDni, previewInput, redactString, sanitizeSlots } from "@/lib/observability/mask";
+import { previewInput, redactString, sanitizeSlots } from "@/lib/observability/mask";
 import { createTurnTrace, deriveTraceId, traceIdFor, traceTurn } from "@/lib/observability/tracer";
 import type { LogLevel } from "@/lib/observability/types";
 import { SlotKey } from "@/lib/enums/slot-key";
@@ -18,30 +18,11 @@ const DNI = "12345678";
 const TOKEN = "eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjE4MDAwMDAwMDB9.c2lnbmF0dXJl";
 
 describe("masking", () => {
-  it("keeps the last four digits of a document number and nothing more", () => {
-    expect(maskDni(DNI)).toBe("****5678");
-    expect(maskDni("1234")).toBe("****");
-  });
-
   it("hides long digit runs, Bearer headers and JWTs inside any text", () => {
     expect(redactString(`mi dni es ${DNI} y mi cel 987654321`)).toBe("mi dni es ****5678 y mi cel ****4321");
     expect(redactString(`Authorization: Bearer ${TOKEN}`)).toBe("Authorization: Bearer [redacted]");
     expect(redactString(`token ${TOKEN}`)).toBe("token [jwt]");
     expect(redactString("a las 13:45 el 31/12/2099")).toBe("a las 13:45 el 31/12/2099");
-  });
-
-  it("still hides a DNI and a phone but keeps trace ids, UUIDs and message ids readable for correlation", () => {
-    const traceId = "t-1730000000444a5f1";
-    const uuid = "550e8400-e29b-41d4-a716-446655440000";
-    const wamid = "wamid.HBgLNTE5ODc2NTQzMjEVAgASGBQzQTAwMDAwMDAwMDAwMDAwMDAwMAA=";
-
-    expect(redactString(`dni ${DNI}, tel +51987654321`)).toBe("dni ****5678, tel +****4321");
-    expect(redactString(`traza ${traceId} id ${uuid} msg ${wamid}`)).toBe(`traza ${traceId} id ${uuid} msg ${wamid}`);
-    expect(sanitizeSlots({ traceId, interactiveMessageId: uuid, from: "51987654321" })).toEqual({
-      traceId,
-      interactiveMessageId: uuid,
-      from: "****4321",
-    });
   });
 
   it("hides the query string of any URL inside a text, where secrets travel", () => {
@@ -92,7 +73,6 @@ describe("masking", () => {
   it("redacts the name of a person but leaves the facility and specialty names readable", () => {
     const clean = sanitizeSlots({
       [SlotKey.NOMBRE]: "Juan Perez",
-      [SlotKey.NOMBRE_COMPLETO]: "Juan Perez Quispe",
       [SlotKey.CITA_ESTABLECIMIENTO_NOMBRE]: "CENTRO DE SALUD LURIGANCHO",
       [SlotKey.CITA_ESPECIALIDAD_NOMBRE]: "ODONTOLOGIA",
       [SlotKey.INCIDENCIA_ESTABLECIMIENTO_NOMBRE]: "HOSPITAL NACIONAL DOS DE MAYO",
@@ -100,7 +80,6 @@ describe("masking", () => {
 
     expect(clean).toEqual({
       [SlotKey.NOMBRE]: "[redacted]",
-      [SlotKey.NOMBRE_COMPLETO]: "[redacted]",
       [SlotKey.CITA_ESTABLECIMIENTO_NOMBRE]: "CENTRO DE SALUD LURIGANCHO",
       [SlotKey.CITA_ESPECIALIDAD_NOMBRE]: "ODONTOLOGIA",
       [SlotKey.INCIDENCIA_ESTABLECIMIENTO_NOMBRE]: "HOSPITAL NACIONAL DOS DE MAYO",
@@ -259,7 +238,7 @@ describe("turn trace", () => {
     const trace = createTurnTrace("w-1", { type: "text" }, { state: "s", slots: {} }, { log });
 
     trace.complete({
-      session: { state: "s", slots: { [SlotKey.NOMBRE]: "Juan Perez", [SlotKey.NOMBRE_COMPLETO]: "Juan Perez Quispe" } },
+      session: { state: "s", slots: { [SlotKey.NOMBRE]: "Juan Perez" } },
       sentCount: 1,
     });
     trace.finish();

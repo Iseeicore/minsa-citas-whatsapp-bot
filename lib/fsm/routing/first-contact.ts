@@ -1,10 +1,10 @@
 import type { CitaHints } from "@/lib/fsm/flows/cita/parsing/cita-hints";
 import { beginCita, buildMenuEffect, disabledServiceReply, outOfScopeReply } from "@/lib/fsm/routing/flow-entry";
-import { consultaService, incidenciaService, serviceCatalog } from "@/lib/services/service-catalog";
+import { consultaService, incidenciaService, referenciaService, serviceCatalog } from "@/lib/services/service-catalog";
 import { beginConsulta } from "@/lib/fsm/flows/consulta/handlers-consulta";
 import { beginReferencias } from "@/lib/fsm/flows/referencia/handlers-referencia";
 import { extractCodigoIncidencia, isConsultaKeyword } from "@/lib/fsm/parsing/text/codigo-incidencia";
-import { beginIncidencia } from "@/lib/fsm/flows/incidencia/ubicacion";
+import { beginIncidencia } from "@/lib/fsm/flows/incidencia/inicio";
 import { parseInicioIncidencia } from "@/lib/fsm/parsing/text/inicio-incidencia";
 import { emergencyCut } from "@/lib/fsm/flows/emergency/emergency";
 import { buildResult, withNote } from "@/lib/fsm/core/handlers-shared";
@@ -39,7 +39,7 @@ const routed = (
 export function handleFirstContact(text: string | undefined, channel: SessionChannel): HandlerResult {
   const message = text?.trim();
   const esEmergencia = message ? detectOutOfScope(message) === OosCategory.OOS_01 : false;
-  const codigo = message && !esEmergencia ? extractCodigoIncidencia(message) : null;
+  const codigo = message && !esEmergencia ? extractCodigoIncidencia(message) : undefined;
   if (codigo) {
     if (!consultaService.isEnabled()) return routed("menu", disabledServiceReply(consultaService, channel));
     return routed("consulta", beginConsulta(channel, codigo));
@@ -49,7 +49,7 @@ export function handleFirstContact(text: string | undefined, channel: SessionCha
     return routed("consulta", beginConsulta(channel));
   }
 
-  const inicio = message ? parseInicioIncidencia(message) : null;
+  const inicio = message ? parseInicioIncidencia(message) : undefined;
   if (inicio?.origen === IncidenciaOrigen.QR) {
     if (!incidenciaService.isEnabled()) return routed("menu", disabledServiceReply(incidenciaService, channel));
     return routed("incidencia", beginIncidencia({}, FIRST_CONTACT_LEAD_TEXT, inicio));
@@ -59,12 +59,18 @@ export function handleFirstContact(text: string | undefined, channel: SessionCha
     return routed("welcome", buildResult({ state: SessionState.MAIN_MENU, slots: {}, counters: {} }, buildWelcomeEffects(channel)));
   }
 
-  if (isReferenciaKeyword(message)) return routed("referencia", beginReferencias({}));
+  if (isReferenciaKeyword(message)) {
+    if (!referenciaService.isEnabled()) return routed("menu", disabledServiceReply(referenciaService, channel));
+    return routed("referencia", beginReferencias({}));
+  }
 
   const outOfScope = detectOutOfScope(message);
   if (outOfScope === OosCategory.OOS_01) return routed("out_of_scope", emergencyCut("first_contact"));
   if (outOfScope) {
-    return withNote(routed("out_of_scope", outOfScopeReply(outOfScope)), { kind: "out_of_scope", detail: { category: outOfScope } });
+    return withNote(routed("out_of_scope", outOfScopeReply(outOfScope, channel)), {
+      kind: "out_of_scope",
+      detail: { category: outOfScope },
+    });
   }
 
   if (inicio) {

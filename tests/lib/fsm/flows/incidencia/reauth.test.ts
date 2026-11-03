@@ -10,8 +10,8 @@ const FROM = "sandbox-incidencia-reauth";
 const NOW = Date.parse("2026-10-11T15:00:00Z");
 const minutes = (count: number) => count * 60_000;
 
-const text = (value: string): InboundEvent => ({ from: FROM, type: "text", text: value });
-const tap = (id: string): InboundEvent => ({ from: FROM, type: "button", listId: id });
+const text = (value: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "text", text: value });
+const tap = (id: string): InboundEvent => ({ channel: "whatsapp", from: FROM, type: "button", listId: id });
 
 function waiting(state: Session["state"], options: { idleMs?: number; slots?: Session["slots"] } = {}): Session {
   return {
@@ -37,7 +37,13 @@ describe("detectIncidenciaExpiry", () => {
   });
 
   it("never fires on synthetic query results, mid-turn", () => {
-    const result: QueryResultEvent = { from: FROM, type: InternalEventType.QUERY_RESULT, queryKind: "buscar_establecimiento", result: {} };
+    const result: QueryResultEvent = {
+      channel: "whatsapp",
+      from: FROM,
+      type: InternalEventType.QUERY_RESULT,
+      queryKind: "buscar_establecimiento",
+      result: {},
+    };
     expect(detectIncidenciaExpiry(waiting("incidencia_ubicacion_pending", { idleMs: minutes(60) }), result, NOW)).toBeNull();
   });
 
@@ -184,7 +190,7 @@ describe("incidencia_awaiting_reauth", () => {
     expect(buttons?.kind === "send_buttons" && buttons.text).toContain("Me cobraron sin recibo.");
   });
 
-  it("resumes the consent step re-showing the notice and buttons, without re-checking the database", () => {
+  it("resumes the consent step re-showing the consent, without re-checking the database", () => {
     const session = waiting("incidencia_awaiting_reauth", {
       slots: { [SlotKey.INCIDENCIA_RESUME_STATE]: "incidencia_consent_choice" },
     });
@@ -193,7 +199,8 @@ describe("incidencia_awaiting_reauth", () => {
 
     expect(result.session.state).toBe("incidencia_consent_choice");
     expect(queries(result)).toHaveLength(0);
-    expect(sent(result).some((effect) => effect.kind === "send_buttons")).toBe(true);
+    expect(sent(result).map((effect) => effect.kind)).toEqual(["send_text", "send_consent"]);
+    expect(sent(result)[1]).toMatchObject({ text: "Para registrar tu denuncia necesitamos tu autorización." });
   });
 
   it("resumes the description draft step, choosing between the draft checklist and asking fresh depending on what is saved", () => {

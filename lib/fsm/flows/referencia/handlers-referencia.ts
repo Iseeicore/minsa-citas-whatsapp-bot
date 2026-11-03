@@ -6,23 +6,26 @@ import {
   sendButtons,
   sendText,
   withLeadingText,
+  withNote,
   withRejectionNotice,
 } from "@/lib/fsm/core/handlers-shared";
 import { resolveConfirmation } from "@/lib/fsm/parsing/selection/confirmation-parser";
 import { continueCitaAfterVerification } from "@/lib/fsm/flows/cita/steps/identity/continuation";
-import { offerConsultaReferencias } from "@/lib/fsm/flows/cita/steps/booking/references";
-import { referenciasBloqueadasAviso, tieneReferenciasSeleccionables } from "@/lib/fsm/flows/cita/steps/booking/referencia-estado";
-import { handleAppointmentReferenceLookup } from "@/lib/fsm/flows/referencia/appointment-lookup";
-import { handleAppointmentMode, handleReferenceLookupRetry } from "@/lib/fsm/flows/referencia/appointment-mode";
+import { offerReferenciasList } from "@/lib/fsm/flows/cita/steps/booking/references";
+import { tieneReferenciasSeleccionables } from "@/lib/fsm/flows/cita/steps/booking/referencia-estado";
 import { handleOtherReference } from "@/lib/fsm/flows/referencia/other-reference";
 import { closeReferencia } from "@/lib/fsm/flows/referencia/close-reference";
+import { beginReverification } from "@/lib/fsm/flows/cita/steps/identity/reverification";
 import type { HandleEvent, HandlerResult, InboundEvent, QueryResultEvent, Session } from "@/lib/fsm/core/types";
 import type { ListReferencesResult } from "@/lib/integrations/minsa/types";
 import {
   REFERENCIA_CITA_OFFER_BUTTONS,
   REFERENCIA_CITA_OFFER_QUESTION_TEXT,
+  REFERENCIA_CONSULTA_FALLIDA_TEXT,
   REFERENCIA_LOGIN_REQUIRED_TEXT,
   REFERENCIA_NONE_TEXT,
+  REFERENCIA_REVERIFICATION_PROMPT_TEXT,
+  REFERENCIA_SIN_AGENDABLES_TEXT,
 } from "@/lib/constants/textos/referencia";
 import { Confirmation } from "@/lib/enums/confirmation";
 import { InboundEventType } from "@/lib/enums/inbound-event-type";
@@ -49,21 +52,23 @@ export function askCitaOffer(session: Session): HandlerResult {
 
 export function handleReferenciaLookupPending(session: Session, event: QueryResultEvent): HandlerResult {
   const result = event.result as ListReferencesResult;
-  if (session.slots[SlotKey.POST_LOGIN_FLOW] === PostLoginFlow.CITA_REFERENCIAS) {
-    return handleAppointmentReferenceLookup(session, result);
-  }
   const next = cloneSession(session);
 
+  if (result.statusReference === ReferenceStatus.UNAUTHORIZED) {
+    return beginReverification(next, SessionState.REFERENCIA_LOOKUP_PENDING, REFERENCIA_REVERIFICATION_PROMPT_TEXT);
+  }
   if (result.statusReference !== ReferenceStatus.FOUND || result.data.length === 0) {
     next.state = SessionState.REFERENCIA_AWAITING_CITA_OFFER;
-    return withLeadingText(askCitaOffer(next), REFERENCIA_NONE_TEXT);
+    const consultada = result.statusReference === ReferenceStatus.EMPTY || result.statusReference === ReferenceStatus.FOUND;
+    const aviso = consultada ? REFERENCIA_NONE_TEXT : REFERENCIA_CONSULTA_FALLIDA_TEXT;
+    return withLeadingText(askCitaOffer(next), aviso);
   }
   if (!tieneReferenciasSeleccionables(result.data)) {
     next.state = SessionState.REFERENCIA_AWAITING_CITA_OFFER;
-    return withLeadingText(askCitaOffer(next), referenciasBloqueadasAviso(result.data) ?? REFERENCIA_NONE_TEXT);
+    return withLeadingText(askCitaOffer(next), REFERENCIA_SIN_AGENDABLES_TEXT);
   }
   next.slots[SlotKey.CITA_REFERENCIAS_DATA] = JSON.stringify(result.data);
-  return offerConsultaReferencias(next);
+  return offerReferenciasList(next);
 }
 
 export function handleReferenciaAwaitingCitaOffer(session: Session, event: InboundEvent): HandlerResult {
@@ -88,10 +93,6 @@ const REFERENCIA_HANDLERS: Readonly<Record<ActiveReferenciaState, (session: Sess
     event.type === InternalEventType.QUERY_RESULT ? handleReferenciaLookupPending(session, event) : buildResult(session, []),
   [SessionState.REFERENCIA_AWAITING_CITA_OFFER]: (session, event) =>
     event.type !== InternalEventType.QUERY_RESULT ? handleReferenciaAwaitingCitaOffer(session, event) : buildResult(session, []),
-  [SessionState.REFERENCIA_AWAITING_APPOINTMENT_MODE]: (session, event) =>
-    event.type !== InternalEventType.QUERY_RESULT ? handleAppointmentMode(session, event) : buildResult(session, []),
-  [SessionState.REFERENCIA_AWAITING_LOOKUP_RETRY]: (session, event) =>
-    event.type !== InternalEventType.QUERY_RESULT ? handleReferenceLookupRetry(session, event) : buildResult(session, []),
   [SessionState.REFERENCIA_AWAITING_OTHER_REFERENCE]: (session, event) =>
     event.type !== InternalEventType.QUERY_RESULT ? handleOtherReference(session, event) : buildResult(session, []),
 };
@@ -100,8 +101,15 @@ const REFERENCIA_HANDLER_BY_STATE = new Map<string, (session: Session, event: Ha
   Object.entries(REFERENCIA_HANDLERS),
 );
 
+const CURRENT_SESSION_STATES = new Set<string>(Object.values(SessionState));
+
+function restartRetiredReferencia(session: Session): HandlerResult {
+  return withNote(beginReferencias({}), { kind: "retired_state", level: "warn", detail: { state: session.state } });
+}
+
 export function handleReferencia(session: Session, event: HandleEvent): HandlerResult {
   const handler = REFERENCIA_HANDLER_BY_STATE.get(session.state);
-  if (!handler) throw new UnknownStateError("handleReferencia", session.state);
-  return handler(session, event);
+  if (handler) return handler(session, event);
+  if (CURRENT_SESSION_STATES.has(session.state)) throw new UnknownStateError("handleReferencia", session.state);
+  return restartRetiredReferencia(session);
 }

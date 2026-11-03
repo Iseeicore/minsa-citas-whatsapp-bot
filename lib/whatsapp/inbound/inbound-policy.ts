@@ -1,6 +1,8 @@
 import { SessionState } from "@/lib/enums/session-state";
+import { WhatsAppMessageType } from "@/lib/enums/whatsapp-message-type";
 
 export const INBOUND_FREE_TEXT_WINDOW_MS = 1_500;
+export const INBOUND_MEDIA_WINDOW_MS = 3_000;
 export const INBOUND_MAX_WAIT_MS = 3_000;
 export const INBOUND_MAX_BATCH = 10;
 export const INBOUND_MAX_AGE_MS = 120_000;
@@ -21,8 +23,9 @@ const FREE_TEXT_STATES: ReadonlySet<string> = new Set<string>([
   SessionState.INCIDENCIA_AWAITING_DESCRIPCION,
 ]);
 
-export function resolveWindowMs(input: { state: string | null; type: string }): number {
-  if (input.type !== "text") return 0;
-  if (input.state === null) return 0;
+export function resolveWindowMs(input: { state: string | undefined; type: string }): number {
+  if (input.type === WhatsAppMessageType.IMAGE) return input.state === SessionState.INCIDENCIA_AWAITING_FOTO ? INBOUND_MEDIA_WINDOW_MS : 0;
+  if (input.type !== WhatsAppMessageType.TEXT) return 0;
+  if (input.state === undefined) return 0;
   return FREE_TEXT_STATES.has(input.state) ? INBOUND_FREE_TEXT_WINDOW_MS : 0;
 }

@@ -9,7 +9,7 @@ const store = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/fsm/session/session-store", () => ({
-  findSession: async (from: string) => store.sessions.get(from) ?? null,
+  findSession: async (from: string) => store.sessions.get(from),
   getSession: async (from: string) => structuredClone(store.sessions.get(from) ?? { state: "main_menu", slots: {}, counters: {} }),
   saveSession: async (from: string, session: Session) => {
     store.sessions.set(from, structuredClone(session));
@@ -24,7 +24,7 @@ vi.mock("@/lib/whatsapp/whatsapp-send", () => ({
   sendAndRecordEffect: vi.fn(async (_conversationId: unknown, _waId: string, effect: { text: string }) => {
     store.log.push(`send:${effect.text}`);
     store.sent += 1;
-    return `wamid.out.${store.sent}`;
+    return { kind: "sent", messageId: `wamid.out.${store.sent}` };
   }),
   sendWhatsAppEffect: vi.fn(async () => undefined),
 }));
@@ -64,7 +64,7 @@ beforeEach(() => {
 afterEach(() => vi.useRealTimers());
 
 async function answer(message: Parameters<typeof answerMessage>[0]) {
-  const answered = answerMessage(message, null);
+  const answered = answerMessage(message, undefined);
   await vi.runAllTimersAsync();
   await answered;
 }

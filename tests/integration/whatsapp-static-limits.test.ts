@@ -2,16 +2,29 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { findLimitViolations } from "@/lib/whatsapp/message-limits";
-import { sendButtons, sendCtaUrl, sendList } from "@/lib/fsm/core/handlers-shared";
+import { buildResult, sendButtons, sendCtaUrl, sendList, sendText, withPrefixedFirstMessage } from "@/lib/fsm/core/handlers-shared";
 import { buildMenuEffect } from "@/lib/fsm/routing/flow-entry";
-import type { ButtonOption, ListRow, SendEffect } from "@/lib/fsm/core/types";
+import { buildTerminosEffect } from "@/lib/fsm/flows/cita/steps/terminos/terminos-gate";
+import { buildConsentimientoEffect } from "@/lib/fsm/flows/incidencia/consentimiento";
+import { FORCED_INCIDENCIA_LEAD_TEXT } from "@/lib/constants/textos/seguridad";
+import type { ButtonOption, InboundEvent, InboundMedia, ListRow, SendEffect, Session } from "@/lib/fsm/core/types";
+import { handleIncidencia } from "@/lib/fsm/flows/incidencia/handlers-incidencia";
+import { InboundMediaKind } from "@/lib/enums/inbound-media-kind";
+import { MediaFailure } from "@/lib/enums/media-failure";
+import { SlotKey } from "@/lib/enums/slot-key";
+import { MAX_DESCRIPCION_LENGTH } from "@/lib/constants/limits/incidencia";
 import { ListPageButtonId } from "@/lib/enums/list-page-button-id";
 import { HoraPageButtonId } from "@/lib/enums/hora-page-button-id";
 import { EstablecimientoPageRowId } from "@/lib/enums/establecimiento-page-row-id";
 import { MenuChoice } from "@/lib/enums/menu-choice";
 import { SessionChannel } from "@/lib/enums/session-channel";
 import { CONTINUE_BUTTONS, INSTITUTIONAL_WARNING_TEXT, RESPECT_REMINDER_TEXT } from "@/lib/constants/textos/seguridad";
-import { ASK_CODIGO_O_LISTAR_TEXT, INCIDENCIAS_LIST_TEXT, LISTAR_BUTTONS } from "@/lib/constants/textos/consulta";
+import {
+  ASK_TIPO_TEXT,
+  CONSULTA_ESTABLECIMIENTO_BUTTONS,
+  CONSULTA_TIPO_BUTTONS,
+  confirmEstablecimientoText,
+} from "@/lib/constants/textos/consulta";
 import {
   REFERENCIA_CHOICE_BUTTONS,
   REFERENCIA_CHOICE_QUESTION_TEXT,
@@ -33,8 +46,9 @@ import {
   APPOINTMENT_CTA_TEXT,
   REFERENCIA_CONFIRM_BUTTONS,
   REFERENCIA_CONFIRM_QUESTION_TEXT,
-  REFERENCIAS_LIST_TEXT,
 } from "@/lib/constants/textos/cita-reserva";
+import { consultaReferenciasListText } from "@/lib/constants/textos/cita-referencia";
+import { etiquetasSeleccionables } from "@/lib/fsm/flows/cita/steps/booking/referencia-estado";
 import {
   ESTABLECIMIENTO_PAGE_NEXT_TITLE_TEXT,
   ESTABLECIMIENTO_PAGE_PREV_TITLE_TEXT,
@@ -54,27 +68,33 @@ import {
   MENU_ROW_CONSULTAR_INCIDENCIA_TITLE,
   MENU_ROW_CONSULTAR_REFERENCIA_TITLE,
   MENU_ROW_REGISTRAR_INCIDENCIA_TITLE,
+  FIRST_CONTACT_LEAD_TEXT,
   WELCOME_CTA_BUTTON_TEXT,
   WELCOME_MESSAGE_TEXT,
 } from "@/lib/constants/textos/menu";
+import { INVALID_DOCUMENT_TEXT } from "@/lib/constants/textos/fallas";
 import {
   BORRADOR_BUTTONS,
   BORRADOR_QUESTION_TEXT,
   CONSENT_BUTTONS,
   CONSENT_QUESTION_TEXT,
-  FOTO_BUTTONS,
-  FOTO_REQUEST_TEXT,
   IDENTITY_QUESTION_TEXT,
-  INCIDENCIA_NOMBRE_BUTTONS,
+  INCIDENCIA_IDENTIDAD_BUTTONS,
   INCIDENCIA_REAUTH_BUTTONS,
   INCIDENCIA_REAUTH_PROMPT_TEXT,
   OMITIR_BUTTONS,
   OMITIR_RETRY_TEXT,
-  ONLY_DNI_BUTTONS,
-  ONLY_DNI_TEXT,
+  CONTINUAR_ANONIMO_BUTTONS,
   UBICACION_BUTTONS,
   UBICACION_CONFIRM_RETRY_TEXT,
+  OMITIR_ACEPTADO_TEXT,
+  avisoDenunciaText,
+  confirmUbicacionText,
+  incidenciaRegistradaText,
+  ubicacionAceptadaText,
+  ubicacionDistritoLineText,
 } from "@/lib/constants/textos/incidencia";
+import { askFoto } from "@/lib/fsm/flows/incidencia/pasos-comunes";
 
 type StaticDefinition = { origin: string; effect: SendEffect };
 
@@ -85,11 +105,16 @@ const BUTTON_TEXT_SUFFIX = "_BUTTON_TEXT";
 const RUNTIME_BODY = "Cuerpo armado al enviar";
 const RUNTIME_ROW: ListRow = { id: "fila", title: "Fila armada al enviar" };
 const URL = "https://example.org";
+const LEADS = ["", FIRST_CONTACT_LEAD_TEXT, FORCED_INCIDENCIA_LEAD_TEXT];
 
 const PAIRED_DEFINITIONS: StaticDefinition[] = [
   { origin: "INSTITUTIONAL_WARNING_TEXT + CONTINUE_BUTTONS", effect: sendButtons(INSTITUTIONAL_WARNING_TEXT, CONTINUE_BUTTONS) },
   { origin: "RESPECT_REMINDER_TEXT + CONTINUE_BUTTONS", effect: sendButtons(RESPECT_REMINDER_TEXT, CONTINUE_BUTTONS) },
-  { origin: "ASK_CODIGO_O_LISTAR_TEXT + LISTAR_BUTTONS", effect: sendButtons(ASK_CODIGO_O_LISTAR_TEXT, LISTAR_BUTTONS) },
+  { origin: "ASK_TIPO_TEXT + CONSULTA_TIPO_BUTTONS", effect: sendButtons(ASK_TIPO_TEXT, CONSULTA_TIPO_BUTTONS) },
+  {
+    origin: "confirmEstablecimientoText + CONSULTA_ESTABLECIMIENTO_BUTTONS",
+    effect: sendButtons(confirmEstablecimientoText("x".repeat(250), "123456789"), CONSULTA_ESTABLECIMIENTO_BUTTONS),
+  },
   {
     origin: "REFERENCIA_CITA_OFFER_QUESTION_TEXT + REFERENCIA_CITA_OFFER_BUTTONS",
     effect: sendButtons(REFERENCIA_CITA_OFFER_QUESTION_TEXT, REFERENCIA_CITA_OFFER_BUTTONS),
@@ -106,13 +131,16 @@ const PAIRED_DEFINITIONS: StaticDefinition[] = [
     origin: "REFERENCIA_CONFIRM_QUESTION_TEXT + REFERENCIA_CONFIRM_BUTTONS",
     effect: sendButtons(REFERENCIA_CONFIRM_QUESTION_TEXT, REFERENCIA_CONFIRM_BUTTONS),
   },
-  { origin: "IDENTITY_QUESTION_TEXT + INCIDENCIA_NOMBRE_BUTTONS", effect: sendButtons(IDENTITY_QUESTION_TEXT, INCIDENCIA_NOMBRE_BUTTONS) },
-  { origin: "ONLY_DNI_TEXT + ONLY_DNI_BUTTONS", effect: sendButtons(ONLY_DNI_TEXT, ONLY_DNI_BUTTONS) },
+  {
+    origin: "IDENTITY_QUESTION_TEXT + INCIDENCIA_IDENTIDAD_BUTTONS",
+    effect: sendButtons(IDENTITY_QUESTION_TEXT, INCIDENCIA_IDENTIDAD_BUTTONS),
+  },
+  { origin: "INVALID_DOCUMENT_TEXT + CONTINUAR_ANONIMO_BUTTONS", effect: sendButtons(INVALID_DOCUMENT_TEXT, CONTINUAR_ANONIMO_BUTTONS) },
   { origin: "UBICACION_CONFIRM_RETRY_TEXT + UBICACION_BUTTONS", effect: sendButtons(UBICACION_CONFIRM_RETRY_TEXT, UBICACION_BUTTONS) },
   { origin: "OMITIR_RETRY_TEXT + OMITIR_BUTTONS", effect: sendButtons(OMITIR_RETRY_TEXT, OMITIR_BUTTONS) },
   { origin: "CONSENT_QUESTION_TEXT + CONSENT_BUTTONS", effect: sendButtons(CONSENT_QUESTION_TEXT, CONSENT_BUTTONS) },
   { origin: "BORRADOR_QUESTION_TEXT + BORRADOR_BUTTONS", effect: sendButtons(BORRADOR_QUESTION_TEXT, BORRADOR_BUTTONS) },
-  { origin: "FOTO_REQUEST_TEXT + FOTO_BUTTONS", effect: sendButtons(FOTO_REQUEST_TEXT, FOTO_BUTTONS) },
+  { origin: "pedido de evidencia con FOTO_BUTTONS", effect: askFoto() },
   {
     origin: "INCIDENCIA_REAUTH_PROMPT_TEXT + INCIDENCIA_REAUTH_BUTTONS",
     effect: sendButtons(INCIDENCIA_REAUTH_PROMPT_TEXT, INCIDENCIA_REAUTH_BUTTONS),
@@ -155,8 +183,7 @@ const PAIRED_DEFINITIONS: StaticDefinition[] = [
     SELECT_FECHA_TEXT,
     SELECT_HORA_TEXT,
     NARROWED_LIST_TEXT,
-    INCIDENCIAS_LIST_TEXT,
-    REFERENCIAS_LIST_TEXT,
+    consultaReferenciasListText(etiquetasSeleccionables()),
     DEMO_ANALYZING_TEXT,
     DEMO_HORAS_LIST_TEXT,
   ].map((text) => ({ origin: `cuerpo de lista «${text}»`, effect: sendList(text, [RUNTIME_ROW]) })),
@@ -165,6 +192,7 @@ const PAIRED_DEFINITIONS: StaticDefinition[] = [
     origin: "APPOINTMENT_CTA_TEXT + APPOINTMENT_BUTTON_TEXT",
     effect: sendCtaUrl(APPOINTMENT_CTA_TEXT, APPOINTMENT_BUTTON_TEXT, URL),
   },
+  { origin: "términos y condiciones en whatsapp-bot", effect: buildTerminosEffect() },
 ];
 
 function textosModuleNames(): string[] {
@@ -208,7 +236,7 @@ describe("límites de WhatsApp en los mensajes interactivos fijos", () => {
   it("encuentra los botones y los textos de botón declarados en los textos", async () => {
     const origins = (await textosDefinitions()).map((definition) => definition.origin);
 
-    expect(origins).toContain("consulta.LISTAR_BUTTONS");
+    expect(origins).toContain("consulta.CONSULTA_TIPO_BUTTONS");
     expect(origins).toContain("cita-reserva.DUPLICATE_YES_BUTTON_TEXT");
     expect(origins).toContain("incidencia.CONFIRM_REGISTRO_BUTTONS");
     expect(origins).toContain("referencia.REFERENCIA_CHOICE_BUTTONS");
@@ -218,6 +246,86 @@ describe("límites de WhatsApp en los mensajes interactivos fijos", () => {
     const definitions = [...(await textosDefinitions()), ...PAIRED_DEFINITIONS];
 
     expect(violationsOf(definitions)).toEqual([]);
+  });
+
+  it("el efecto de consentimiento de la denuncia cabe en WhatsApp con el saludo más largo delante", () => {
+    for (const lead of LEADS) expect(findLimitViolations(buildConsentimientoEffect(lead)), lead).toEqual([]);
+  });
+
+  describe("los mensajes unidos de la denuncia, con el establecimiento de nombre más largo del padrón", () => {
+    const padron: { nombre: string; distrito: string | null; codigo_renipress: string }[] = JSON.parse(
+      fs.readFileSync(path.join(ROOT, "prisma", "seeds", "eess", "establecimientos.json"), "utf8"),
+    );
+    const longest = <T>(items: T[], size: (item: T) => number): T => items.reduce((a, b) => (size(b) > size(a) ? b : a));
+    const nombre = longest(padron, (fila) => fila.nombre.length).nombre;
+    const distrito = longest(padron, (fila) => (fila.distrito ?? "").length).distrito ?? "";
+    const codigo = longest(padron, (fila) => fila.codigo_renipress.length).codigo_renipress;
+
+    it("la confirmación del establecimiento en la consulta de una denuncia", () => {
+      expect(findLimitViolations(sendButtons(confirmEstablecimientoText(nombre, codigo), CONSULTA_ESTABLECIMIENTO_BUTTONS))).toEqual([]);
+    });
+
+    it("el establecimiento aceptado con la pregunta de identidad", () => {
+      expect(findLimitViolations(sendButtons(ubicacionAceptadaText(nombre), INCIDENCIA_IDENTIDAD_BUTTONS))).toEqual([]);
+      expect(findLimitViolations(sendButtons(OMITIR_ACEPTADO_TEXT, INCIDENCIA_IDENTIDAD_BUTTONS))).toEqual([]);
+    });
+
+    it("el aviso de emergencia sobre la confirmación del QR", () => {
+      const confirmacion = sendButtons(confirmUbicacionText(nombre, codigo, ubicacionDistritoLineText(distrito)), UBICACION_BUTTONS);
+      const session = { state: "incidencia_confirm_ubicacion" as const, slots: {}, counters: {} };
+
+      for (const lead of LEADS) {
+        const [unido] = withPrefixedFirstMessage(buildResult(session, [confirmacion]), avisoDenunciaText(lead)).effects as SendEffect[];
+        expect(findLimitViolations(unido), lead).toEqual([]);
+      }
+    });
+
+    it("la respuesta agrupada a las imágenes, con todos los motivos de rechazo y el resumen del tope", () => {
+      const png = (indice: number) =>
+        `data:image/png;base64,${Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, indice]).toString("base64")}`;
+      const rechazadas: InboundMedia[] = [
+        { kind: InboundMediaKind.DATA, dataUri: png(0) },
+        { kind: InboundMediaKind.FAILURE, failure: MediaFailure.TOO_LARGE },
+        { kind: InboundMediaKind.DATA, dataUri: "data:text/html;base64,PGI+" },
+        { kind: InboundMediaKind.FAILURE, failure: MediaFailure.UNREADABLE },
+      ];
+      const session = (guardadas: number): Session => ({
+        state: "incidencia_awaiting_foto",
+        slots: {
+          [SlotKey.DESCRIPCION_INCIDENCIA]: "a".repeat(MAX_DESCRIPCION_LENGTH),
+          [SlotKey.INCIDENCIA_ESTABLECIMIENTO_NOMBRE]: nombre,
+          [SlotKey.DNI]: "123456789",
+          [SlotKey.INCIDENCIA_IMAGENES]: JSON.stringify(Array.from({ length: guardadas }, (_, indice) => png(indice))),
+        },
+        counters: {},
+      });
+      const lote = (media: InboundMedia[]): InboundEvent => ({ channel: "whatsapp", from: "51999999999", type: "image", media });
+
+      const bajoElTope = handleIncidencia(session(1), lote([...rechazadas, { kind: InboundMediaKind.DATA, dataUri: png(20) }]));
+      const enElTope = handleIncidencia(
+        session(3),
+        lote([
+          ...rechazadas,
+          { kind: InboundMediaKind.DATA, dataUri: png(20) },
+          { kind: InboundMediaKind.DATA, dataUri: png(21) },
+          { kind: InboundMediaKind.DATA, dataUri: png(22) },
+        ]),
+      );
+
+      expect(enElTope.session.state).toBe("incidencia_confirm_registro");
+      for (const result of [bajoElTope, enElTope]) {
+        expect(result.effects).toHaveLength(1);
+        expect(findLimitViolations(result.effects[0] as SendEffect)).toEqual([]);
+      }
+    });
+
+    it("el cierre de la denuncia registrada, identificada o anónima", () => {
+      for (const identificado of [true, false]) {
+        const cierre = incidenciaRegistradaText("MINSA-2026-A-1000000", nombre, identificado);
+        expect(cierre).toContain(`*${nombre}*`);
+        expect(findLimitViolations(sendText(cierre))).toEqual([]);
+      }
+    });
   });
 
   it("revisa el menú real de whatsapp-bot, con la fila de las referencias", () => {

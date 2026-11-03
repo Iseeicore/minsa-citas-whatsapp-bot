@@ -63,7 +63,9 @@ model CanalOrigen {
   fechaModificacion   DateTime @default(now()) @map("fecha_modificacion") @db.Timestamptz(3)
   usuarioModificacion String   @default(dbgenerated("CURRENT_USER")) @map("usuario_modificacion")
 
-  incidencias IncidenciaPaciente[]
+  incidencias          IncidenciaPaciente[]
+  aceptacionesTerminos AceptacionTerminos[]
+  consultasIncidencia  ConsultaIncidenciaIntento[]
 
   @@map("canal_origen")
   @@schema("catalogo")
@@ -494,12 +496,40 @@ model SesionConversacion {
   @@schema("chatbot")
 }
 
+model AceptacionTerminos {
+  id            String      @id(map: "pk_aceptacion_terminos") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  waId          String      @map("wa_id")
+  canalOrigenId Int         @map("canal_origen_id") @db.SmallInt
+  version       String
+  aceptadoEn    DateTime    @default(now()) @map("aceptado_en") @db.Timestamptz(3)
+  canalOrigen   CanalOrigen @relation(fields: [canalOrigenId], references: [id], map: "fk_aceptacion_terminos_canal_origen")
+
+  @@index([waId], map: "ix_aceptacion_terminos_wa_id")
+  @@map("aceptacion_terminos")
+  @@schema("chatbot")
+}
+
+model ConsultaIncidenciaIntento {
+  id            String      @id(map: "pk_consulta_incidencia_intento") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  identificador String
+  canalOrigenId Int         @map("canal_origen_id") @db.SmallInt
+  resultado     String
+  fechaCreacion DateTime    @default(now()) @map("fecha_creacion") @db.Timestamptz(3)
+  canalOrigen   CanalOrigen @relation(fields: [canalOrigenId], references: [id], map: "fk_consulta_incidencia_intento_canal_origen")
+
+  @@index([identificador, fechaCreacion], map: "ix_consulta_incidencia_intento_identificador_fecha")
+  @@map("consulta_incidencia_intento")
+  @@schema("chatbot")
+}
+
 model ContadorCodigoIncidencia {
-  anio              Int      @id(map: "pk_contador_codigo_incidencia") @db.SmallInt
+  anio              Int      @db.SmallInt
   ultimo            Int      @default(0)
   fechaCreacion     DateTime @default(now()) @map("fecha_creacion") @db.Timestamptz(3)
   fechaModificacion DateTime @default(now()) @map("fecha_modificacion") @db.Timestamptz(3)
+  serie             String   @default("N")
 
+  @@id([anio, serie], map: "pk_contador_codigo_incidencia")
   @@map("contador_codigo_incidencia")
   @@schema("chatbot")
 }
@@ -543,6 +573,7 @@ model UsuarioInterno {
   usuarioCreacion     String    @default(dbgenerated("CURRENT_USER")) @map("usuario_creacion")
   fechaModificacion   DateTime  @default(now()) @map("fecha_modificacion") @db.Timestamptz(3)
   usuarioModificacion String    @default(dbgenerated("CURRENT_USER")) @map("usuario_modificacion")
+  claveCambiadaEn     DateTime? @map("clave_cambiada_en") @db.Timestamptz(3)
 
   area     Area?           @relation(fields: [areaId], references: [id], onDelete: Restrict, map: "fk_usuario_interno_area")
   roles    UsuarioRol[]

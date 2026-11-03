@@ -38,17 +38,60 @@ GOOGLE_CLIENT_API=
 GOOGLE_AI_MODEL=gemini-3.6-flash
 SANDBOX_USE_REAL_AI=true
 
-# Sandbox
+# Chat-bot (Sandbox)
 SANDBOX_ENABLED=true
 SANDBOX_ALLOWED_ORIGINS=
+SANDBOX_SHARED_SECRET=
+SANDBOX_PAGE_ENABLED=
 
 # Banderas
 INCIDENCIAS_ENABLED=false
+REFERENCIAS_ENABLED=false
+TERMINOS_ENABLED=false
+TERMINOS_URL=
+
+# Imágenes de evidencia
+EVIDENCE_IMAGE_MAX_MB=5
+MEDIA_STORAGE_BASE_URL=
+MEDIA_STORAGE_TOKEN=
+MEDIA_STORAGE_TIMEOUT_MS=10000
+
+# Logs
+LOG_LEVEL=info
+LOG_TO_FILE=false
+LOG_DIR=logs
+
+# Perímetro, candado de turno y puerto publicado (opcionales)
+INBOUND_RATE_LIMIT=
+TURN_PROCESS_LOCK_TIMEOUT_MS=30000
+TURN_LOCK_TIMEOUT_MS=10000
+TURN_LOCK_MAX_CONCURRENCY=4
+TURN_DB_LOCK=
+HOST_PORT=3000
+
+# Búsqueda de establecimientos (landing)
+MAPS_DIRECTIONS_URL=
 ```
 
-Llena los valores vacíos según el ambiente donde se despliegue.
+Llena los valores vacíos según el ambiente donde se despliegue; una variable vacía equivale a no definirla.
 
 Para usar la base de datos se necesitan `DATABASE_ENABLED=true` y `DATABASE_URL`. Con `DATABASE_ENABLED=false` el servicio arranca sin base de datos y sin aplicar migraciones: la conversación vive en memoria y las incidencias no se guardan.
+
+Las variables que se agregaron a esta lista, con su valor por defecto:
+
+- `SANDBOX_SHARED_SECRET` (sin valor): clave que el servidor del portal envía al Chat-bot; en producción se define para que nadie más pueda llamarlo.
+- `SANDBOX_PAGE_ENABLED` (apagada): `true` abre las páginas del Chat-bot y la bandeja web sin autenticación; en producción se deja sin definir.
+- `REFERENCIAS_ENABLED` (apagada): `true` ofrece «Consultar referencias» en el menú de WhatsApp y del Chat-bot; apagada, la palabra «referencia» y los atajos tampoco llegan a ese flujo.
+- `TERMINOS_ENABLED` (apagada): `true` muestra los términos y condiciones antes de agendar una cita médica y guarda cada aceptación en la base.
+- `TERMINOS_URL` (sin valor): página de los términos que enlaza WhatsApp, por ejemplo `https://<host-del-bot>/terminos`; se define al encender `TERMINOS_ENABLED`.
+- `EVIDENCE_IMAGE_MAX_MB` (5): tamaño máximo de cada imagen de evidencia de la denuncia, entero de 1 a 5; un valor fuera de rango se ignora.
+- `MEDIA_STORAGE_BASE_URL`, `MEDIA_STORAGE_TOKEN` y `MEDIA_STORAGE_TIMEOUT_MS` (sin valor, sin valor, 10000): servicio externo de las imágenes de evidencia; sin URL las imágenes se guardan en la propia base, en base64.
+- `LOG_LEVEL` (`info`), `LOG_TO_FILE` (`false`) y `LOG_DIR` (`logs`): nivel de los logs y, con `LOG_TO_FILE=true`, la carpeta del archivo diario.
+- `INBOUND_RATE_LIMIT` (encendido): `off` apaga el límite de mensajes entrantes por número; solo para depurar en local.
+- `TURN_PROCESS_LOCK_TIMEOUT_MS` (30000), `TURN_LOCK_TIMEOUT_MS` (10000) y `TURN_LOCK_MAX_CONCURRENCY` (4): esperas y concurrencia del candado de turno por ciudadano; solo se cambian si el log muestra esperas.
+- `TURN_DB_LOCK` (encendido con base): `off` deja el candado de turno solo en memoria.
+- `HOST_PORT` (3000): solo con Docker Compose, puerto publicado en el servidor.
+- `MAPS_DIRECTIONS_URL` (`https://www.google.com/maps/dir/`): servicio de mapas del botón «Cómo llegar» de la búsqueda de establecimientos de la landing, que consulta los establecimientos en `MINSA_API_HOST`.
 
 ## Despliegue con pocos pasos
 
@@ -67,6 +110,8 @@ Para usar la base de datos se necesitan `DATABASE_ENABLED=true` y `DATABASE_URL`
    ```
 
    Al arrancar, el contenedor aplica las migraciones pendientes (`prisma migrate deploy`), luego las funciones, los disparadores, los comentarios y las semillas de catálogo (`prisma/sql` y `prisma/seeds/catalogos`) y después inicia el servicio. Si fallan, el log muestra el código de Prisma (P3005, P3009 o P3018) con el siguiente paso, y el contenedor no se inicia.
+
+   Esta entrega trae tres migraciones nuevas que el arranque aplica solo, sin pasos manuales: `20261029130000_aceptacion_terminos` (aceptaciones de términos y condiciones), `20261030120000_serie_anonima_y_cambio_de_clave` (serie anónima del código de denuncia y fecha de cambio de clave) y `20261030130000_consulta_incidencia_intento` (tope diario de consultas de denuncias).
 
 4. Solo la primera vez: un DBA hace la carga inicial (hospitales y usuario administrador) con los pasos de [`prisma/README.md`](prisma/README.md#carga-inicial).
 

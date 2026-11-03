@@ -9,8 +9,8 @@ const store = vi.hoisted(() => ({ session: undefined as Session | undefined }));
 
 const mocks = vi.hoisted(() => ({
   saveSession: vi.fn<(waId: string, session: unknown) => Promise<void>>(async () => undefined),
-  sendAndRecordEffect: vi.fn<(conversationId: unknown, waId: string, effect: { kind: string; text?: string }) => Promise<void>>(
-    async () => undefined,
+  sendAndRecordEffect: vi.fn<(conversationId: unknown, waId: string, effect: { kind: string; text?: string }) => Promise<{ kind: string }>>(
+    async () => ({ kind: "sent_no_id" }),
   ),
 }));
 
@@ -49,7 +49,7 @@ afterEach(() => {
 
 describe("the REFERENCIA keyword through the WhatsApp entry", () => {
   it("a first contact that writes the keyword asks to log in under the referencias purpose", async () => {
-    await answerMessage(message("referencia"), null);
+    await answerMessage(message("referencia"), undefined);
 
     const [, saved] = mocks.saveSession.mock.calls[0] as [string, Session];
     expect(saved.state).toBe(SessionState.CITA_AWAITING_DNI);
@@ -61,7 +61,7 @@ describe("the REFERENCIA keyword through the WhatsApp entry", () => {
     vi.useFakeTimers();
     store.session = { state: SessionState.MAIN_MENU, slots: {}, counters: {} };
 
-    const answered = answerMessage(message("referencia"), null);
+    const answered = answerMessage(message("referencia"), undefined);
     await vi.runAllTimersAsync();
     await answered;
 

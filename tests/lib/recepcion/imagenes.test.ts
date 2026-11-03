@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MAX_IMAGE_BYTES, parseImageDataUri } from "@/lib/recepcion/imagenes/data-uri";
+import { parseImageDataUri } from "@/lib/recepcion/imagenes/data-uri";
+import { getEvidenceImageMaxBytes } from "@/lib/config/evidence";
 import { guardarImagenHttp } from "@/lib/recepcion/imagenes/almacen-http";
 import { isMediaStorageConfigured } from "@/lib/recepcion/imagenes/config";
 import { ImageStorageError } from "@/lib/errors/image-storage-error";
 import { ImageStorageFailure } from "@/lib/enums/image-storage-failure";
 import { ImageMimeType } from "@/lib/enums/image-mime-type";
 import { ImageValidationFailure } from "@/lib/enums/image-validation-failure";
+import { ParsedImageStatus } from "@/lib/enums/parsed-image-status";
 import { esImagenRechazada, validarImagen } from "@/lib/recepcion/imagenes/validacion";
 import { almacenEnLaBase } from "@/lib/recepcion/imagenes/almacen-base-de-datos";
 import { almacenHttp } from "@/lib/recepcion/imagenes/almacen-http";
@@ -24,19 +26,32 @@ describe("reading an image data URI", () => {
   it("returns the mime type and the bytes of an image", () => {
     const parsed = parseImageDataUri(`data:image/png;base64,${PNG_BASE64}`);
 
-    expect(parsed).toEqual({ mimeType: "image/png", bytes: Buffer.from(PNG_BASE64, "base64") });
+    expect(parsed).toEqual({ status: ParsedImageStatus.PARSED, mimeType: "image/png", bytes: Buffer.from(PNG_BASE64, "base64") });
   });
 
   it("refuses anything that is not a base64 image", () => {
-    expect(parseImageDataUri("data:text/html;base64,PGI+")).toBeNull();
-    expect(parseImageDataUri("data:image/png,rawtext")).toBeNull();
-    expect(parseImageDataUri("not a data uri")).toBeNull();
+    expect(parseImageDataUri("data:text/html;base64,PGI+")).toEqual({ status: ParsedImageStatus.INVALID });
+    expect(parseImageDataUri("data:image/png,rawtext")).toEqual({ status: ParsedImageStatus.INVALID });
+    expect(parseImageDataUri("not a data uri")).toEqual({ status: ParsedImageStatus.INVALID });
   });
 
   it("flags an image over the size limit without decoding it twice", () => {
-    const big = Buffer.alloc(MAX_IMAGE_BYTES + 1, 1).toString("base64");
+    const big = Buffer.alloc(getEvidenceImageMaxBytes() + 1, 1).toString("base64");
 
-    expect(parseImageDataUri(`data:image/jpeg;base64,${big}`)).toEqual({ tooLarge: true });
+    expect(parseImageDataUri(`data:image/jpeg;base64,${big}`)).toEqual({ status: ParsedImageStatus.TOO_LARGE });
+  });
+
+  it("takes the size limit from EVIDENCE_IMAGE_MAX_MB", () => {
+    vi.stubEnv("EVIDENCE_IMAGE_MAX_MB", "1");
+    try {
+      const overOneMegabyte = Buffer.alloc(1024 * 1024 + 1, 1).toString("base64");
+      const withinOneMegabyte = Buffer.alloc(1024 * 1024, 1).toString("base64");
+
+      expect(parseImageDataUri(`data:image/jpeg;base64,${overOneMegabyte}`)).toEqual({ status: ParsedImageStatus.TOO_LARGE });
+      expect(parseImageDataUri(`data:image/jpeg;base64,${withinOneMegabyte}`)).toMatchObject({ status: ParsedImageStatus.PARSED });
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });
 
@@ -111,6 +126,17 @@ describe("the image storage service", () => {
       failure: ImageStorageFailure.MISSING_PATH,
     });
   });
+
+  it("fails with an unreadable body, not a missing path, when the service answers something that is not JSON", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("<html>", { status: 200 })),
+    );
+
+    const rejected = await guardarImagenHttp(Buffer.from("a"), "image/png").catch((caught: unknown) => caught);
+
+    expect(rejected).toMatchObject({ failure: ImageStorageFailure.UNREADABLE_BODY, cause: expect.any(SyntaxError) });
+  });
 });
 
 describe("validating an evidence image before storing it", () => {
@@ -141,7 +167,7 @@ describe("validating an evidence image before storing it", () => {
   });
 
   it("rejects an image over the size limit as too large, before looking at its signature", () => {
-    const big = Buffer.alloc(MAX_IMAGE_BYTES + 1, 1).toString("base64");
+    const big = Buffer.alloc(getEvidenceImageMaxBytes() + 1, 1).toString("base64");
 
     expect(validarImagen(`data:image/jpeg;base64,${big}`)).toEqual({ failure: ImageValidationFailure.TOO_LARGE });
   });

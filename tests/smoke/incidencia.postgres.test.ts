@@ -4,7 +4,9 @@ import { prisma } from "@/lib/db/prisma";
 import { CanalOrigenId } from "@/lib/enums/canal-origen-id";
 import { runWithTrace } from "@/lib/observability/context";
 import { registrarIncidencia } from "@/lib/recepcion/servicio";
+import { contarDelDia } from "@/lib/recepcion/repositorio";
 import { crearAlmacenEvidencias } from "@/lib/recepcion/imagenes/almacen";
+import { createPrismaConsentimientoStore, marcarConsentimientoAceptado, tieneConsentimientoAceptado } from "@/lib/recepcion/repositorio";
 
 describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a real PostgreSQL", () => {
   afterAll(async () => {
@@ -16,15 +18,27 @@ describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a re
     vi.unstubAllGlobals();
   });
 
+  it("the consent of a new citizen is stored on the usuario and is read back on the next denuncia", async () => {
+    const waId = `smoke-${randomUUID()}`;
+
+    const store = createPrismaConsentimientoStore();
+    await expect(tieneConsentimientoAceptado(waId, store)).resolves.toBe(false);
+    await marcarConsentimientoAceptado(waId, store);
+
+    await expect(tieneConsentimientoAceptado(waId, store)).resolves.toBe(true);
+    const usuario = await prisma.usuario.findUniqueOrThrow({ where: { waId } });
+    expect(usuario.consentimientoAceptadoEn).toBeInstanceOf(Date);
+  });
+
   it("stores an anonymous incident: registered, uncategorized, signed by the citizen, with its creation history", async () => {
     const waId = `smoke-${randomUUID()}`;
     const traceId = `trace-${randomUUID()}`;
 
     const result = await runWithTrace(traceId, {}, () =>
-      registrarIncidencia({ waId, descripcion: "Me cobraron por una atencion gratuita" }, crearAlmacenEvidencias()),
+      registrarIncidencia({ waId, canal: "whatsapp", descripcion: "Me cobraron por una atencion gratuita" }, crearAlmacenEvidencias()),
     );
 
-    expect(result).toEqual({ status: "accepted", codigo: expect.stringMatching(/^MINSA-\d{4}-\d{6,}$/) });
+    expect(result).toEqual({ status: "accepted", codigo: expect.stringMatching(/^MINSA-\d{4}-A-\d{6,}$/) });
     const incidencia = await prisma.incidenciaPaciente.findUniqueOrThrow({ where: { traceId } });
     expect(incidencia).toMatchObject({
       waId,
@@ -47,18 +61,29 @@ describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a re
     expect(historial[0]).toMatchObject({ operacion: "CREACION", actor: `ciudadano:${waId}`, versionFila: 1 });
   });
 
-  it("stores the name the citizen gave, as a non-anonymous incident without DNI", async () => {
+  it("stores a denuncia from the Chat-bot with the web channel of origin", async () => {
     const waId = `smoke-${randomUUID()}`;
     const traceId = `trace-${randomUUID()}`;
 
     await runWithTrace(traceId, {}, () =>
-      registrarIncidencia({ waId, nombreCompleto: "Ana Torres", descripcion: "El consultorio estaba cerrado" }, crearAlmacenEvidencias()),
+      registrarIncidencia({ waId, descripcion: "Me cobraron por una atencion gratuita", canal: "web" }, crearAlmacenEvidencias()),
+    );
+
+    expect(await prisma.incidenciaPaciente.findUniqueOrThrow({ where: { traceId } })).toMatchObject({ canalOrigenId: CanalOrigenId.WEB });
+  });
+
+  it.each(["12345678", "123456789"])("stores the document %s of an identified citizen, with no name yet", async (dni) => {
+    const waId = `smoke-${randomUUID()}`;
+    const traceId = `trace-${randomUUID()}`;
+
+    await runWithTrace(traceId, {}, () =>
+      registrarIncidencia({ waId, canal: "whatsapp", dni, descripcion: "El consultorio estaba cerrado" }, crearAlmacenEvidencias()),
     );
 
     expect(await prisma.incidenciaPaciente.findUniqueOrThrow({ where: { traceId } })).toMatchObject({
       esAnonimo: false,
-      nombreReclamante: "Ana Torres",
-      dniReclamante: null,
+      nombreReclamante: null,
+      dniReclamante: dni,
     });
   });
 
@@ -66,7 +91,9 @@ describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a re
     const waId = `smoke-${randomUUID()}`;
     const traceId = `trace-${randomUUID()}`;
     const submit = () =>
-      runWithTrace(traceId, {}, () => registrarIncidencia({ waId, descripcion: "Texto del reclamo" }, crearAlmacenEvidencias()));
+      runWithTrace(traceId, {}, () =>
+        registrarIncidencia({ waId, canal: "whatsapp", descripcion: "Texto del reclamo" }, crearAlmacenEvidencias()),
+      );
 
     const first = await submit();
     const second = await submit();
@@ -77,19 +104,35 @@ describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a re
     expect(await prisma.incidenciaPaciente.count({ where: { traceId } })).toBe(1);
   });
 
+  it("the daily count takes the incidents of the phone since the start of the Lima day and leaves out the one of this turn", async () => {
+    const waId = `smoke-${randomUUID()}`;
+    const trazas = [`trace-${randomUUID()}`, `trace-${randomUUID()}`];
+    for (const traceId of trazas) {
+      await runWithTrace(traceId, {}, () =>
+        registrarIncidencia({ waId, canal: "whatsapp", descripcion: "Texto del reclamo" }, crearAlmacenEvidencias()),
+      );
+    }
+
+    await expect(contarDelDia(waId, trazas[0])).resolves.toBe(1);
+    await expect(contarDelDia(waId, `trace-${randomUUID()}`)).resolves.toBe(2);
+  });
+
   it("stores the establecimiento the citizen confirmed and answers with the code, the same one on a repeated turn", async () => {
     const waId = `smoke-${randomUUID()}`;
     const traceId = `trace-${randomUUID()}`;
     const dosDeMayo = await prisma.establecimientoSalud.findUniqueOrThrow({ where: { codigoRenipress: "6206" } });
     const submit = () =>
       runWithTrace(traceId, {}, () =>
-        registrarIncidencia({ waId, establecimientoId: dosDeMayo.id, descripcion: "Me cobraron sin recibo" }, crearAlmacenEvidencias()),
+        registrarIncidencia(
+          { waId, canal: "whatsapp", establecimientoId: dosDeMayo.id, descripcion: "Me cobraron sin recibo" },
+          crearAlmacenEvidencias(),
+        ),
       );
 
     const first = await submit();
     const second = await submit();
 
-    expect(first).toEqual({ status: "accepted", codigo: expect.stringMatching(/^MINSA-\d{4}-\d{6,}$/) });
+    expect(first).toEqual({ status: "accepted", codigo: expect.stringMatching(/^MINSA-\d{4}-A-\d{6,}$/) });
     expect(second).toEqual(first);
     const incidencia = await prisma.incidenciaPaciente.findUniqueOrThrow({ where: { traceId } });
     expect(incidencia.establecimientoId).toBe(dosDeMayo.id);
@@ -101,7 +144,9 @@ describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a re
     const traceId = `trace-${randomUUID()}`;
 
     await expect(
-      runWithTrace(traceId, {}, () => registrarIncidencia({ waId, establecimientoId: 999999, descripcion: "x" }, crearAlmacenEvidencias())),
+      runWithTrace(traceId, {}, () =>
+        registrarIncidencia({ waId, canal: "whatsapp", establecimientoId: 999999, descripcion: "x" }, crearAlmacenEvidencias()),
+      ),
     ).resolves.toEqual({ status: "error" });
     expect(await prisma.incidenciaPaciente.count({ where: { traceId } })).toBe(0);
   });
@@ -109,9 +154,11 @@ describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a re
   it("refuses an invalid DNI before reaching the database", async () => {
     const waId = `smoke-${randomUUID()}`;
 
-    await expect(registrarIncidencia({ waId, dni: "abc", descripcion: "x" }, crearAlmacenEvidencias())).resolves.toEqual({
-      status: "error",
-    });
+    await expect(registrarIncidencia({ waId, canal: "whatsapp", dni: "abc", descripcion: "x" }, crearAlmacenEvidencias())).resolves.toEqual(
+      {
+        status: "error",
+      },
+    );
 
     expect(await prisma.incidenciaPaciente.count({ where: { waId } })).toBe(0);
   });
@@ -124,7 +171,10 @@ describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a re
     const dataUri = `data:image/png;base64,${png.toString("base64")}`;
 
     const result = await runWithTrace(traceId, {}, () =>
-      registrarIncidencia({ waId, descripcion: "Mala atencion", mediaDataUris: [dataUri, dataUri] }, crearAlmacenEvidencias()),
+      registrarIncidencia(
+        { waId, canal: "whatsapp", descripcion: "Mala atencion", mediaDataUris: [dataUri, dataUri] },
+        crearAlmacenEvidencias(),
+      ),
     );
 
     expect(result.status).toBe("accepted");
@@ -146,12 +196,12 @@ describe.skipIf(!process.env.DATABASE_URL)("registering an incident against a re
 
     const result = await runWithTrace(traceId, {}, () =>
       registrarIncidencia(
-        { waId, descripcion: "Mala atencion", mediaDataUris: [`data:image/png;base64,${png.toString("base64")}`] },
+        { waId, canal: "whatsapp", descripcion: "Mala atencion", mediaDataUris: [`data:image/png;base64,${png.toString("base64")}`] },
         crearAlmacenEvidencias(),
       ),
     );
 
-    expect(result).toEqual({ status: "accepted", codigo: expect.stringMatching(/^MINSA-\d{4}-\d{6,}$/) });
+    expect(result).toEqual({ status: "accepted", codigo: expect.stringMatching(/^MINSA-\d{4}-A-\d{6,}$/) });
     const incidencia = await prisma.incidenciaPaciente.findUniqueOrThrow({ where: { traceId } });
     const evidencias = await prisma.evidencia.findMany({ where: { incidenciaPacienteId: incidencia.id } });
     expect(evidencias).toHaveLength(1);

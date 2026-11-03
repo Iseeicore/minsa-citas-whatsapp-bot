@@ -3,7 +3,7 @@ import { isDatabaseEnabled } from "@/lib/db/persistence";
 import type { Session } from "@/lib/fsm/core/types";
 import { createMemorySessionStore } from "@/lib/fsm/session/memory-session-store";
 import { SessionState } from "@/lib/enums/session-state";
-import { CLOSED_SESSION_ID_PREFIX, SANDBOX_SESSION_ID_PREFIX } from "@/lib/constants/session-ids";
+import { CLOSED_SESSION_ID_PREFIX } from "@/lib/constants/session-ids";
 
 const memory = createMemorySessionStore();
 
@@ -25,10 +25,10 @@ export async function getSession(from: string): Promise<Session> {
   };
 }
 
-export async function findSession(from: string): Promise<{ state: string } | null> {
+export async function findSession(from: string): Promise<{ state: string } | undefined> {
   if (!isDatabaseEnabled()) return memory.findSession(from);
   const row = await prisma.sesionConversacion.findUnique({ where: { waId: from } });
-  return row ? { state: row.estado } : null;
+  return row ? { state: row.estado } : undefined;
 }
 
 export async function sessionRowExists(from: string): Promise<boolean> {
@@ -69,13 +69,5 @@ export async function closeSession(from: string): Promise<void> {
   await prisma.sesionConversacion.updateMany({
     where: { waId: from },
     data: { waId: `${CLOSED_SESSION_ID_PREFIX}${from}-${Date.now()}` },
-  });
-}
-
-export async function resetAllSandboxTestSessions(): Promise<void> {
-  if (!isDatabaseEnabled()) return memory.resetAllSandboxTestSessions();
-
-  await prisma.sesionConversacion.deleteMany({
-    where: { waId: { startsWith: SANDBOX_SESSION_ID_PREFIX } },
   });
 }

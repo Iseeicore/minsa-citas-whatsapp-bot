@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { SendOutcomeKind } from "@/lib/enums/send-outcome-kind";
 import type { InboundEvent, SendEffect, Session } from "@/lib/fsm/core/types";
 
 const store = vi.hoisted(() => ({
@@ -17,6 +18,7 @@ vi.mock("@/lib/fsm/session/session-store", () => ({
   },
 }));
 vi.mock("@/lib/recepcion/servicio", () => ({ registrarIncidencia: store.registrar }));
+vi.mock("@/lib/composition/stores", () => import("@/tests/support/memory-stores"));
 vi.mock("@/lib/recepcion/repositorio", () => ({
   tieneConsentimientoAceptado: async () => false,
   marcarConsentimientoAceptado: async () => undefined,
@@ -29,7 +31,8 @@ import { InboundEventType } from "@/lib/enums/inbound-event-type";
 import { RegistrationStatus } from "@/lib/enums/registration-status";
 import { SessionState } from "@/lib/enums/session-state";
 import { SlotKey } from "@/lib/enums/slot-key";
-import { ENVIANDO_INCIDENCIA_TEXT } from "@/lib/constants/textos/incidencia";
+import { SendType } from "@/lib/enums/send-type";
+import { HandlerOutcome } from "@/lib/enums/handler-outcome";
 import { REFERENCIA_LOGIN_REQUIRED_TEXT } from "@/lib/constants/textos/referencia";
 import { MenuChoice } from "@/lib/enums/menu-choice";
 import { PostLoginFlow } from "@/lib/enums/post-login-flow";
@@ -52,6 +55,7 @@ function confirming(slots: Session["slots"] = { [SlotKey.INTERACTIVE_MESSAGE_ID]
 }
 
 const tap = (listId: string, replyTo?: string): InboundEvent => ({
+  channel: "whatsapp",
   from: FROM,
   type: InboundEventType.BUTTON,
   listId,
@@ -65,7 +69,7 @@ function recordingHooks() {
     onSend: async (effect: SendEffect) => {
       calls.push(`send:${effect.text}`);
       next += 1;
-      return `wamid.out.${next}`;
+      return { kind: SendOutcomeKind.SENT, messageId: `wamid.out.${next}` };
     },
     onWaitingForQuery: async () => {
       calls.push("wait");
@@ -157,8 +161,8 @@ describe("a tap on a WhatsApp button that is no longer current", () => {
     ]);
 
     expect(store.registrar).toHaveBeenCalledTimes(1);
-    const enviando = results.filter((result) => result.sent.some((effect) => effect.text === ENVIANDO_INCIDENCIA_TEXT));
-    expect(enviando).toHaveLength(1);
+    const registradas = results.filter((result) => result.sent.some((effect) => effect.text?.includes("*000123*")));
+    expect(registradas).toHaveLength(1);
     expect(store.sessions.get(FROM)?.state).not.toBe(SessionState.INCIDENCIA_SUBMIT_PENDING);
   });
 });
@@ -173,7 +177,7 @@ describe("a tap that is still current", () => {
     expect(store.registrar).toHaveBeenCalledTimes(1);
     expect(result.sent.length).toBeGreaterThan(0);
     expect(calls[0]).toBe("accepted");
-    expect(calls).toContain(`send:${ENVIANDO_INCIDENCIA_TEXT}`);
+    expect(calls.filter((call) => call.startsWith("send:"))).toEqual([expect.stringContaining("*000123*")]);
     expect(staleLines()).toEqual([]);
   });
 
@@ -181,7 +185,7 @@ describe("a tap that is still current", () => {
     store.sessions.set(FROM, confirming({ [SlotKey.INTERACTIVE_MESSAGE_ID]: RESUMEN_WAMID }));
     const { hooks } = recordingHooks();
 
-    await runTurnUnlocked(FROM, { from: FROM, type: InboundEventType.TEXT, text: "no entiendo" }, hooks);
+    await runTurnUnlocked(FROM, { channel: "whatsapp", from: FROM, type: InboundEventType.TEXT, text: "no entiendo" }, hooks);
 
     const saved = store.sessions.get(FROM);
     expect(saved?.state).toBe(SessionState.INCIDENCIA_CONFIRM_REGISTRO);
@@ -214,7 +218,12 @@ describe("typing a button id", () => {
   it("is not a tap: writing the 'Registrar' id does not register the incidencia", async () => {
     store.sessions.set(FROM, confirming({}));
 
-    await runTurnUnlocked(FROM, { from: FROM, type: InboundEventType.TEXT, text: IncidenciaButtonId.CONFIRM_REGISTRO_SI });
+    await runTurnUnlocked(FROM, {
+      channel: "whatsapp",
+      from: FROM,
+      type: InboundEventType.TEXT,
+      text: IncidenciaButtonId.CONFIRM_REGISTRO_SI,
+    });
 
     expect(store.registrar).not.toHaveBeenCalled();
     expect(store.sessions.get(FROM)?.state).toBe(SessionState.INCIDENCIA_CONFIRM_REGISTRO);
@@ -224,7 +233,7 @@ describe("typing a button id", () => {
 describe("a turn that changes the state consumes the remembered message", () => {
   it("typing 'sí' at the confirmation registers, and a later tap on 'Cancelar' of that summary is ignored", async () => {
     store.sessions.set(FROM, confirming());
-    await runTurnUnlocked(FROM, { from: FROM, type: InboundEventType.TEXT, text: "sí" }, recordingHooks().hooks);
+    await runTurnUnlocked(FROM, { channel: "whatsapp", from: FROM, type: InboundEventType.TEXT, text: "sí" }, recordingHooks().hooks);
     expect(store.registrar).toHaveBeenCalledTimes(1);
     const afterRegister = structuredClone(store.sessions.get(FROM));
     expect(afterRegister?.state).toBe(SessionState.INCIDENCIA_CONFIRMED);
@@ -242,7 +251,7 @@ describe("a turn that changes the state consumes the remembered message", () => 
   it("an unrecognized text that leaves the state unchanged keeps the current buttons valid", async () => {
     const resumen = { [SlotKey.INTERACTIVE_MESSAGE_ID]: RESUMEN_WAMID };
     store.sessions.set(FROM, confirming(resumen));
-    const typed = await runTurnUnlocked(FROM, { from: FROM, type: InboundEventType.TEXT, text: "no entendí" });
+    const typed = await runTurnUnlocked(FROM, { channel: "whatsapp", from: FROM, type: InboundEventType.TEXT, text: "no entendí" });
     expect(typed.session.state).toBe(SessionState.INCIDENCIA_CONFIRM_REGISTRO);
     expect(store.sessions.get(FROM)?.slots[SlotKey.INTERACTIVE_MESSAGE_CONSUMED]).toBeUndefined();
 
@@ -257,7 +266,10 @@ describe("a turn that changes the state consumes the remembered message", () => 
   it("a state change that sends a new interactive message leaves that new one current and unconsumed", async () => {
     store.sessions.set(FROM, {
       state: SessionState.INCIDENCIA_IDENTITY_CHOICE,
-      slots: { [SlotKey.INTERACTIVE_MESSAGE_ID]: "wamid.identidad" },
+      slots: {
+        [SlotKey.INTERACTIVE_MESSAGE_ID]: "wamid.identidad",
+        [SlotKey.INCIDENCIA_BORRADOR]: "Me cobraron sin recibo en la ventanilla de admisión.",
+      },
       counters: {},
     });
 
@@ -272,6 +284,7 @@ describe("a turn that changes the state consumes the remembered message", () => 
 
 describe("a tap on the main menu list", () => {
   const tapRow = (listId: string, replyTo?: string): InboundEvent => ({
+    channel: "whatsapp",
     from: FROM,
     type: InboundEventType.LIST,
     listId,
@@ -279,7 +292,11 @@ describe("a tap on the main menu list", () => {
   });
 
   async function showMenu(): Promise<string | undefined> {
-    const shown = await runTurnUnlocked(FROM, { from: FROM, type: InboundEventType.TEXT, text: "hola" }, recordingHooks().hooks);
+    const shown = await runTurnUnlocked(
+      FROM,
+      { channel: "whatsapp", from: FROM, type: InboundEventType.TEXT, text: "hola" },
+      recordingHooks().hooks,
+    );
     const list = shown.sent.find((effect) => effect.kind === "send_interactive_list");
     expect(list?.kind === "send_interactive_list" && list.rows.map((row) => row.id)).toContain(MenuChoice.CONSULTAR_REFERENCIA);
     const menuId = store.sessions.get(FROM)?.slots[SlotKey.INTERACTIVE_MESSAGE_ID];
@@ -319,7 +336,7 @@ describe("a tap on the buttons of the referencia choice", () => {
   async function showChoice(): Promise<string | undefined> {
     const shown = await runTurnUnlocked(
       FROM,
-      { from: FROM, type: InboundEventType.TEXT, text: "¿Ya aceptaron mi referencia?" },
+      { channel: "whatsapp", from: FROM, type: InboundEventType.TEXT, text: "¿Ya aceptaron mi referencia?" },
       recordingHooks().hooks,
     );
     expect(shown.sent.find((effect) => effect.kind === "send_buttons")).toBeDefined();
@@ -364,5 +381,31 @@ describe("a tap on the buttons of the referencia choice", () => {
     expect(result.sent).toEqual([]);
     expect(store.sessions.get(FROM)).toEqual(afterFirst);
     expect(staleLines()).toHaveLength(1);
+  });
+});
+
+describe("an interactive message that never reached the person", () => {
+  it.each([
+    ["rejected by Meta", { kind: SendOutcomeKind.REJECTED, status: 400 } as const],
+    ["lost on the network", { kind: SendOutcomeKind.FAILED } as const],
+  ])("is %s: the turn notes it and the session does not wait for a tap on it", async (_case, outcome) => {
+    const buttons: SendEffect = { kind: SendType.BUTTONS, text: "¿Confirmas?", buttons: [{ id: "si", title: "Sí" }] };
+    const hooks: TurnHooks = { onSend: async () => outcome, onWaitingForQuery: async () => undefined };
+    const start = {
+      session: { state: SessionState.MAIN_MENU, slots: {}, counters: {} },
+      effects: [buttons],
+      outcome: HandlerOutcome.CONTINUE,
+    };
+
+    const result = await runTurnUnlocked(
+      FROM,
+      { channel: "whatsapp", from: FROM, type: InboundEventType.TEXT, text: "hola" },
+      hooks,
+      start,
+    );
+
+    expect(result.session.slots[SlotKey.INTERACTIVE_MESSAGE_ID]).toBeUndefined();
+    const notes = raw.map((line) => JSON.parse(line) as Record<string, unknown>).filter((line) => line.event === "turn.note");
+    expect(notes).toContainEqual(expect.objectContaining({ level: "warn", kind: "send_failed", outcome: outcome.kind }));
   });
 });

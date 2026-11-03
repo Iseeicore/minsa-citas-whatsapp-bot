@@ -1,21 +1,22 @@
 import type { BuscarEstablecimientoResult } from "@/lib/establecimientos/buscar";
-import { decidirCandidatos, type Establecimiento } from "@/lib/establecimientos/decidir";
+import type { Establecimiento } from "@/lib/establecimientos/decidir";
 import { readConfirmation } from "@/lib/fsm/flows/incidencia/confirmation";
+import { parseEstablecimientoQuery, toEstablecimientoResolucion } from "@/lib/fsm/flows/shared/establecimiento-resolver";
+import { readInicio } from "@/lib/fsm/flows/incidencia/inicio";
 import {
   buildResult,
   cloneSession,
+  isQueryEffect,
   omitSlot,
   query,
   sendButtons,
   sendText,
-  withLeadingText,
+  withPrefixedFirstMessage,
   withRejectionNotice,
   readTrimmedText,
 } from "@/lib/fsm/core/handlers-shared";
 import type { HandlerResult, InboundEvent, QueryResultEvent, Session } from "@/lib/fsm/core/types";
-import { parseCodigoSuelto, type InicioIncidencia } from "@/lib/fsm/parsing/text/inicio-incidencia";
 import { quiereOmitirUbicacion } from "@/lib/fsm/parsing/text/omitir-ubicacion";
-import { looksLikeNoise } from "@/lib/security/text-noise";
 import { Confirmation } from "@/lib/enums/confirmation";
 import { CounterKey } from "@/lib/enums/counter-key";
 import { IncidenciaButtonId } from "@/lib/enums/incidencia-button-id";
@@ -23,14 +24,11 @@ import { QueryKind } from "@/lib/enums/query-kind";
 import { SessionState } from "@/lib/enums/session-state";
 import { SlotKey } from "@/lib/enums/slot-key";
 import {
-  ASK_UBICACION_TEXT,
   ASK_OTRA_UBICACION_TEXT,
   CODIGO_NO_ENCONTRADO_TEXT,
-  UBICACION_ILEGIBLE_TEXT,
   UBICACION_RECHAZADA_TEXT,
   UBICACION_BUTTONS,
   OMITIR_BUTTONS,
-  INCIDENCIA_LEAD_IN_TEXT,
   UBICACION_NO_UBICADA_TEXT,
   UBICACION_NO_DISPONIBLE_TEXT,
   UBICACION_VARIOS_TEXT,
@@ -38,21 +36,21 @@ import {
   UBICACION_CONFIRM_RETRY_TEXT,
   OMITIR_QUESTION_TEXT,
   OMITIR_ACEPTADO_TEXT,
+  askUbicacionDenunciaText,
+  avisoDenunciaText,
   ubicacionDistritoLineText,
   confirmUbicacionText,
   ubicacionAceptadaText,
   OMITIR_RETRY_TEXT,
   IDENTITY_QUESTION_TEXT,
-  INCIDENCIA_NOMBRE_BUTTONS,
+  INCIDENCIA_IDENTIDAD_BUTTONS,
   UNREADABLE_TEXT_RETRY,
 } from "@/lib/constants/textos/incidencia";
-import { AVISO_EMERGENCIA_TEXT } from "@/lib/constants/textos/fuera-de-alcance";
-import { EstablecimientoSearchStatus } from "@/lib/enums/establecimiento-search-status";
 import { EstablecimientoSearchBy } from "@/lib/enums/establecimiento-search-by";
-import { EstablecimientoDecision } from "@/lib/enums/establecimiento-decision";
+import { EstablecimientoResolucion } from "@/lib/enums/establecimiento-resolucion";
 import { IncidenciaOrigen } from "@/lib/enums/incidencia-origen";
-import { isString } from "@/lib/utils/type-guards";
-import { parseJsonOr } from "@/lib/utils/safe-json";
+import { readSlotJson, getSlotJsonOr } from "@/lib/fsm/core/slot-readers";
+import { z } from "zod";
 import { MAX_INTENTOS_UBICACION } from "@/lib/constants/limits/incidencia";
 
 type Propuesto = { id: number; areaId: number; codigoRenipress: string; nombre: string; distrito: string | null };
@@ -65,14 +63,19 @@ const toPropuesto = (establecimiento: Establecimiento): Propuesto => ({
   distrito: establecimiento.distrito,
 });
 
-function readPropuesto(session: Session): Propuesto | undefined {
-  const raw = session.slots[SlotKey.INCIDENCIA_ESTABLECIMIENTO_PROPUESTO];
-  if (!isString(raw)) return undefined;
-  return parseJsonOr(raw, undefined) as Propuesto | undefined;
-}
+const PROPUESTO_SCHEMA = z.object({
+  id: z.number(),
+  areaId: z.number(),
+  codigoRenipress: z.string(),
+  nombre: z.string(),
+  distrito: z.string().nullable(),
+});
 
-function leadIn(lead: string): string {
-  return [lead, INCIDENCIA_LEAD_IN_TEXT].filter(Boolean).join(" ");
+function readPropuesto(session: Session): Propuesto | undefined {
+  return getSlotJsonOr<Propuesto | undefined>(
+    readSlotJson(session.slots, SlotKey.INCIDENCIA_ESTABLECIMIENTO_PROPUESTO, PROPUESTO_SCHEMA),
+    undefined,
+  );
 }
 
 function searching(next: Session, payload: { codigo?: string; nombre?: string }): HandlerResult {
@@ -80,17 +83,17 @@ function searching(next: Session, payload: { codigo?: string; nombre?: string })
   return buildResult(next, [query(QueryKind.BUSCAR_ESTABLECIMIENTO, payload)]);
 }
 
-export function beginIncidencia(slots: Session["slots"], lead: string, inicio: InicioIncidencia | null = null): HandlerResult {
-  const next: Session = { state: SessionState.INCIDENCIA_AWAITING_UBICACION, slots: { ...slots }, counters: {} };
-  next.slots[SlotKey.INCIDENCIA_ORIGEN] = inicio?.origen ?? IncidenciaOrigen.MENU;
-  if (inicio?.resto) next.slots[SlotKey.INCIDENCIA_BORRADOR] = inicio.resto;
-
-  if (inicio?.codigoRenipress) {
+export function startUbicacion(next: Session): HandlerResult {
+  const inicio = readInicio(next.slots);
+  if (inicio.codigoRenipress) {
     if (inicio.nombre) next.slots[SlotKey.INCIDENCIA_UBICACION_TEXTO] = inicio.nombre;
-    return withLeadingText(searching(next, { codigo: inicio.codigoRenipress }), AVISO_EMERGENCIA_TEXT);
+    return searching(next, { codigo: inicio.codigoRenipress });
   }
-  if (inicio?.nombre) return withLeadingText(searching(next, { nombre: inicio.nombre }), AVISO_EMERGENCIA_TEXT);
-  return withLeadingText(buildResult(next, [sendText(`${leadIn(lead)} ${ASK_UBICACION_TEXT}`)]), AVISO_EMERGENCIA_TEXT);
+  if (inicio.nombre) return searching(next, { nombre: inicio.nombre });
+
+  next.slots = omitSlot(next.slots, SlotKey.INCIDENCIA_INICIO);
+  next.state = SessionState.INCIDENCIA_AWAITING_UBICACION;
+  return buildResult(next, [sendText(askUbicacionDenunciaText(inicio.lead ?? ""))]);
 }
 
 export function handleAwaitingUbicacion(session: Session, event: InboundEvent): HandlerResult {
@@ -98,9 +101,9 @@ export function handleAwaitingUbicacion(session: Session, event: InboundEvent): 
   if (!text) return buildResult(session, [sendText(ASK_OTRA_UBICACION_TEXT)]);
   if (quiereOmitirUbicacion(text)) return offerOmitir(cloneSession(session), "");
 
-  const codigo = parseCodigoSuelto(text);
-  if (!codigo && looksLikeNoise(text)) return buildResult(session, [sendText(UNREADABLE_TEXT_RETRY)]);
-  return searching(cloneSession(session), codigo ? { codigo } : { nombre: text });
+  const busqueda = parseEstablecimientoQuery(text);
+  if (!busqueda) return buildResult(session, [sendText(UNREADABLE_TEXT_RETRY)]);
+  return searching(cloneSession(session), busqueda);
 }
 
 function failedAttempt(next: Session, message: string): HandlerResult {
@@ -121,39 +124,45 @@ function confirmUbicacion(next: Session, establecimiento: Establecimiento): Hand
 }
 
 export function handleUbicacionPending(session: Session, event: QueryResultEvent): HandlerResult {
+  const result = resolveUbicacion(session, event);
+  if (!(SlotKey.INCIDENCIA_INICIO in result.session.slots) || result.effects.some(isQueryEffect)) return result;
+
+  const { lead } = readInicio(result.session.slots);
+  const shown = { ...result, session: { ...result.session, slots: omitSlot(result.session.slots, SlotKey.INCIDENCIA_INICIO) } };
+  return withPrefixedFirstMessage(shown, avisoDenunciaText(lead ?? ""));
+}
+
+function resolveUbicacion(session: Session, event: QueryResultEvent): HandlerResult {
   const result = event.result as BuscarEstablecimientoResult;
   const next = cloneSession(session);
   const fromTexto = next.slots[SlotKey.INCIDENCIA_ORIGEN] === IncidenciaOrigen.TEXTO;
   next.slots[SlotKey.INCIDENCIA_ORIGEN] = IncidenciaOrigen.MENU;
 
-  if (result.status === EstablecimientoSearchStatus.UNAVAILABLE) {
-    return offerOmitir(next, UBICACION_NO_DISPONIBLE_TEXT);
-  }
+  const resolucion = toEstablecimientoResolucion(result);
+  const porNombreConCandidatos =
+    result.by === EstablecimientoSearchBy.NOMBRE &&
+    (resolucion.kind === EstablecimientoResolucion.UNO || resolucion.kind === EstablecimientoResolucion.VARIOS);
+  if (fromTexto && porNombreConCandidatos) next.slots = omitSlot(next.slots, SlotKey.INCIDENCIA_BORRADOR);
 
-  if (result.by === EstablecimientoSearchBy.CODIGO) {
-    if (result.status === EstablecimientoSearchStatus.FOUND) return confirmUbicacion(next, result.establecimiento);
-    const nombre = next.slots[SlotKey.INCIDENCIA_UBICACION_TEXTO];
-    if (nombre) {
-      next.slots = omitSlot(next.slots, SlotKey.INCIDENCIA_UBICACION_TEXTO);
-      return searching(next, { nombre });
-    }
-    return failedAttempt(next, CODIGO_NO_ENCONTRADO_TEXT);
-  }
-
-  if (result.by !== EstablecimientoSearchBy.NOMBRE || result.status !== EstablecimientoSearchStatus.OK)
-    return failedAttempt(next, UBICACION_ILEGIBLE_TEXT);
-
-  const decision = decidirCandidatos(result.candidatos);
-  if (fromTexto && decision.kind !== EstablecimientoDecision.NINGUNO) next.slots = omitSlot(next.slots, SlotKey.INCIDENCIA_BORRADOR);
-
-  switch (decision.kind) {
-    case EstablecimientoDecision.UNO:
-      return confirmUbicacion(next, decision.establecimiento);
-    case EstablecimientoDecision.VARIOS:
+  switch (resolucion.kind) {
+    case EstablecimientoResolucion.NO_DISPONIBLE:
+      return offerOmitir(next, UBICACION_NO_DISPONIBLE_TEXT);
+    case EstablecimientoResolucion.UNO:
+      return confirmUbicacion(next, resolucion.establecimiento);
+    case EstablecimientoResolucion.VARIOS:
       return failedAttempt(next, UBICACION_VARIOS_TEXT);
-    default:
-      return failedAttempt(next, UBICACION_NO_ENCONTRADA_TEXT);
+    case EstablecimientoResolucion.NINGUNO:
+      return resolucion.by === EstablecimientoSearchBy.CODIGO
+        ? retryCodigoNoEncontrado(next)
+        : failedAttempt(next, UBICACION_NO_ENCONTRADA_TEXT);
   }
+}
+
+function retryCodigoNoEncontrado(next: Session): HandlerResult {
+  const nombre = next.slots[SlotKey.INCIDENCIA_UBICACION_TEXTO];
+  if (!nombre) return failedAttempt(next, CODIGO_NO_ENCONTRADO_TEXT);
+  next.slots = omitSlot(next.slots, SlotKey.INCIDENCIA_UBICACION_TEXTO);
+  return searching(next, { nombre });
 }
 
 function acceptUbicacion(next: Session, propuesto: Propuesto): HandlerResult {
@@ -169,7 +178,7 @@ function continueAfterUbicacion(next: Session, acknowledgement: string): Handler
   }
   next.counters = omitCounter(next.counters);
   next.state = SessionState.INCIDENCIA_IDENTITY_CHOICE;
-  return buildResult(next, [sendText(acknowledgement), sendButtons(IDENTITY_QUESTION_TEXT, INCIDENCIA_NOMBRE_BUTTONS)]);
+  return buildResult(next, [sendButtons(acknowledgement, INCIDENCIA_IDENTIDAD_BUTTONS)]);
 }
 
 function omitCounter(counters: Session["counters"]): Session["counters"] {
@@ -206,7 +215,7 @@ export function resendConfirmUbicacion(session: Session): HandlerResult {
 }
 
 export function askIdentityChoice(session: Session): HandlerResult {
-  return buildResult(cloneSession(session), [sendButtons(IDENTITY_QUESTION_TEXT, INCIDENCIA_NOMBRE_BUTTONS)]);
+  return buildResult(cloneSession(session), [sendButtons(IDENTITY_QUESTION_TEXT, INCIDENCIA_IDENTIDAD_BUTTONS)]);
 }
 
 export function offerOmitir(next: Session, lead: string): HandlerResult {

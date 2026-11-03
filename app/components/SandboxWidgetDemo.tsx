@@ -8,6 +8,7 @@ import { Button } from "@/app/components/ui/Button";
 import { ConfirmDialog } from "@/app/components/ui/ConfirmDialog";
 import { ButtonVariant } from "@/lib/enums/button-variant";
 import { WidgetMode } from "@/lib/enums/widget-mode";
+import { OPEN_CHAT_ATTRIBUTE } from "@/lib/constants/chat-launcher";
 import { cn } from "@/lib/utils/cn";
 import {
   INITIAL_WIDGET_STATE,
@@ -43,7 +44,7 @@ const OPEN_TIMING: KeyframeAnimationOptions = { duration: 220, easing: "ease-out
 
 const isOpenMode = (mode: WidgetMode) => mode === WidgetMode.NORMAL || mode === WidgetMode.EXPANDED;
 
-export default function SandboxWidgetDemo({ children }: { children: ReactNode }) {
+export default function SandboxWidgetDemo({ children, imageMaxBytes }: { children: ReactNode; imageMaxBytes: number }) {
   const [widget, setWidget] = useState<WidgetState>(INITIAL_WIDGET_STATE);
   const [confirmingClose, setConfirmingClose] = useState(false);
   const [needsFreshChat, setNeedsFreshChat] = useState(false);
@@ -83,7 +84,7 @@ export default function SandboxWidgetDemo({ children }: { children: ReactNode })
   }
 
   function openChatFromLink(event: MouseEvent<HTMLDivElement>) {
-    if (!(event.target instanceof Element) || !event.target.closest("[data-open-chat]")) return;
+    if (!(event.target instanceof Element) || !event.target.closest(`[${OPEN_CHAT_ATTRIBUTE}]`)) return;
     event.preventDefault();
     openChat();
   }
@@ -118,6 +119,7 @@ export default function SandboxWidgetDemo({ children }: { children: ReactNode })
           {!showingLauncher && (
             <Sandbox
               key={chatKey}
+              imageMaxBytes={imageMaxBytes}
               showDebugPanel={false}
               active={!showingLauncher}
               windowControls={{

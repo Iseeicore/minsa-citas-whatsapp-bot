@@ -40,23 +40,18 @@ const IDIOMS: ReadonlyArray<{ name: string; pattern: RegExp; owners: string[] }>
     pattern: /\.normalize\("NFD"\)/,
     owners: ["lib/utils/text-values.ts", "lib/fsm/parsing/text/inicio-incidencia.ts"],
   },
+  {
+    name: 'env.X === "true" o === "off"',
+    pattern: /[!=]==\s*"(true|off)"/,
+    owners: [],
+  },
 ];
 
 const ALLOWED_NUMBERS_OUTSIDE_LIMITS: ReadonlyArray<{ file: string; constant: string; reason: string }> = [
   {
-    file: "lib/integrations/minsa/catalog-pipeline.ts",
-    constant: "HTTP_UNAUTHORIZED",
-    reason: "código de estado HTTP, no un límite que se ajuste",
-  },
-  {
     file: "lib/integrations/minsa/fake-data.ts",
     constant: "SINGLE_HORARIO_DAYS_AHEAD",
     reason: "parámetro del juego de datos falso, que vive junto a esos datos",
-  },
-  {
-    file: "lib/integrations/minsa/wire.ts",
-    constant: "HTTP_SERVICE_UNAVAILABLE",
-    reason: "código de estado HTTP, no un límite que se ajuste",
   },
 ];
 

@@ -1,8 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import type { ConversationMessages, Message } from "@/app/components/types";
-import { useApi } from "@/app/hooks/use-api";
+import type { ConversationMessages } from "@/app/components/types";
 import {
   BackArrowIcon,
   CameraIcon,
@@ -21,16 +20,16 @@ import { TextInput } from "@/app/components/ui/TextInput";
 import { cn } from "@/lib/utils/cn";
 import { formatClockTime } from "@/lib/utils/format-clock-time";
 import { formatWindowCountdown } from "@/lib/utils/format-window-countdown";
+import { useConversationPolling } from "@/app/hooks/use-conversation-polling";
+import { readRequestData } from "@/lib/utils/read-request-data";
+import { useConversationActions } from "@/app/hooks/use-conversation-actions";
+import { ApiRequestStatus } from "@/lib/enums/api-request-status";
 import { BannerTone } from "@/lib/enums/banner-tone";
 import { ButtonSize } from "@/lib/enums/button-size";
 import { ButtonVariant } from "@/lib/enums/button-variant";
 import { ConversationStatus } from "@/lib/enums/conversation-status";
 import { MessageDirection } from "@/lib/enums/message-direction";
 import { TextInputVariant } from "@/lib/enums/text-input-variant";
-import { ApiRequestStatus } from "@/lib/enums/api-request-status";
-import { BANDEJA_CLOSE_ERROR_TEXT, BANDEJA_LOAD_ERROR_TEXT, BANDEJA_SEND_ERROR_TEXT } from "@/lib/constants/textos/bandeja";
-
-const POLL_INTERVAL_MS = 4000;
 
 export default function ConversationView({
   conversationId,
@@ -43,62 +42,33 @@ export default function ConversationView({
   waId?: string;
   onBack?: () => void;
 }) {
-  const [messages, setMessages] = useState<Message[]>([]);
-  const [windowOpen, setWindowOpen] = useState(true);
-  const [windowExpiresAt, setWindowExpiresAt] = useState<string | null>(null);
-  const [status, setStatus] = useState<ConversationStatus>(ConversationStatus.OPEN);
+  const { state, update } = useConversationPolling<ConversationMessages>(
+    `/api/conversations/${conversationId}/messages`,
+    "No se pudo actualizar la conversación. Los mensajes pueden no estar al día.",
+  );
+  const {
+    messages = [],
+    windowOpen = true,
+    windowExpiresAt = null,
+    status = ConversationStatus.OPEN,
+  }: Partial<ConversationMessages> = readRequestData(state) ?? {};
   const [text, setText] = useState("");
-  const messagesApi = useApi<ConversationMessages>(BANDEJA_LOAD_ERROR_TEXT);
-  const sendApi = useApi<Message>(BANDEJA_SEND_ERROR_TEXT);
-  const closeApi = useApi<unknown>(BANDEJA_CLOSE_ERROR_TEXT);
-  const sending = sendApi.state.status === ApiRequestStatus.LOADING;
-  const sendError = sendApi.state.status === ApiRequestStatus.ERROR ? sendApi.state.message : null;
-  const closing = closeApi.state.status === ApiRequestStatus.LOADING;
-  const closeError = closeApi.state.status === ApiRequestStatus.ERROR ? closeApi.state.message : null;
-  const loadMessages = messagesApi.get;
+  const { send, close, sending, sendError, closing, closeError } = useConversationActions(conversationId, update);
   const bottomRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    let cancelled = false;
-
-    async function load() {
-      const result = await loadMessages(`/api/conversations/${conversationId}/messages`);
-      if (cancelled || result.status !== ApiRequestStatus.DATA) return;
-      setMessages(result.data.messages);
-      setWindowOpen(result.data.windowOpen);
-      setWindowExpiresAt(result.data.windowExpiresAt);
-      setStatus(result.data.status);
-    }
-
-    load();
-    const interval = setInterval(load, POLL_INTERVAL_MS);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [conversationId, loadMessages]);
+  const lastMessageId = messages.at(-1)?.id;
 
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [lastMessageId]);
 
   async function handleSend() {
-    if (!text.trim()) return;
-    const result = await sendApi.post("/api/messages/send", { conversationId, text });
-    if (result.status !== ApiRequestStatus.DATA) return;
-    setMessages((prev) => [...prev, result.data]);
-    setText("");
-  }
-
-  async function handleClose() {
-    const result = await closeApi.post(`/api/conversations/${conversationId}/close`);
-    if (result.status === ApiRequestStatus.DATA) setStatus(ConversationStatus.CLOSED);
+    if (await send(text)) setText("");
   }
 
   const displayName = profileName ?? waId ?? "Contacto";
 
   const countdown =
-    windowOpen && windowExpiresAt ? formatWindowCountdown(windowExpiresAt) : null;
+    windowOpen && windowExpiresAt ? formatWindowCountdown(windowExpiresAt) : undefined;
 
   return (
     <div className="flex h-full flex-col">
@@ -120,7 +90,7 @@ export default function ConversationView({
         </div>
         <div className="flex flex-shrink-0 items-center gap-3">
           {status === ConversationStatus.OPEN ? (
-            <Button variant={ButtonVariant.PILL_ON_DARK} onClick={handleClose} loading={closing} loadingLabel="Cerrando…">
+            <Button variant={ButtonVariant.PILL_ON_DARK} onClick={close} loading={closing} loadingLabel="Cerrando…">
               Cerrar conversación
             </Button>
           ) : (
@@ -131,6 +101,7 @@ export default function ConversationView({
       </header>
 
       <div className="flex-1 overflow-y-auto bg-wa-panel px-4 py-3">
+        {state.status === ApiRequestStatus.LOADING && <p className="py-6 text-center text-sm text-gray-500">Cargando mensajes…</p>}
         {messages.map((message) => (
           <div
             key={message.id}
@@ -177,6 +148,7 @@ export default function ConversationView({
         </Banner>
       )}
 
+      {state.status === ApiRequestStatus.ERROR && <Banner tone={BannerTone.ERROR}>{state.message}</Banner>}
       {sendError && <Banner tone={BannerTone.ERROR}>{sendError}</Banner>}
 
       {closeError && <Banner tone={BannerTone.ERROR}>{closeError}</Banner>}
