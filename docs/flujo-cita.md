@@ -214,6 +214,10 @@ Si la sesión venció mientras el ciudadano estaba en esta pregunta, **primero**
 - **Si ya no queda ninguno hoy:** 🔘 *"No hay horarios disponibles para esa fecha. ¿Deseas cambiar de fecha?"*.
 - **Mensaje propio:** el bot no tiene un texto para el "mismo día". Si el MINSA rechaza la reserva por una regla de mismo día, el ciudadano ve **el mensaje del MINSA tal cual** y el flujo termina ⛔.
 
+### Canal de la reserva
+
+La reserva informa a MINSA por qué canal se agendó: `canal` es `WA` en WhatsApp y `BT` en el chat web. El mismo servicio registra la cita normal y la cita de una referencia; solo `referencia_id` las distingue. Si el canal falta o no es válido, MINSA lo registra como `WA`.
+
 ### Error al registrar la cita
 
 La tabla describe el recorrido general. En una referencia real de ambos canales, un duplicado vuelve a la elección de modalidad y un error técnico de consulta de fechas u horarios recupera el listado con un aviso. Nunca cambia automáticamente el establecimiento o la especialidad asociados a la referencia.

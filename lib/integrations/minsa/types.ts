@@ -3,6 +3,7 @@ import type { ReferenceStatus } from "@/lib/enums/reference-status";
 import type { ValidateUserStatus } from "@/lib/enums/validate-user-status";
 import type { VerifyCodeStatus } from "@/lib/enums/verify-code-status";
 import type { CatalogStatus } from "@/lib/enums/catalog-status";
+import type { CanalCitaMinsa } from "@/lib/enums/cita/canal-cita-minsa";
 
 export type ValidateUserResult =
   | { status: ValidateUserStatus.VALID; twofaId: string }
@@ -80,6 +81,7 @@ export type BookAppointmentParams = {
   horaCita: string;
   numeroDocumentoPaciente: string;
   referenciaId?: string;
+  canal: CanalCitaMinsa;
 };
 
 export type BookAppointmentResult =

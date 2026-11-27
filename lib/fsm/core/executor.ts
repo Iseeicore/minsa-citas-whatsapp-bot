@@ -10,6 +10,7 @@ import { bookAppointment } from "@/lib/integrations/minsa/booking";
 import { waitBeforeBookingRetry } from "@/lib/integrations/minsa/booking-retry";
 import { listEspecialidades, listEstablecimientos, listFechas, listHoras, searchUbigeo } from "@/lib/integrations/minsa/catalog";
 import { formatFechaForApi, formatHoraCita } from "@/lib/integrations/minsa/format";
+import { CANAL_CITA_MINSA_POR_CANAL } from "@/lib/constants/canal-cita-minsa";
 import { withoutTodayIfNoHorasLeft } from "@/lib/fsm/flows/cita/steps/fecha/today-availability";
 import { validateUser, verifyCode } from "@/lib/integrations/minsa/identity";
 import type { TipoDocumento } from "@/lib/enums/tipo-documento";
@@ -132,7 +133,7 @@ export async function runTurnUnlocked(from: string, event: InboundEvent, hooks?:
       const [queryEffect] = queries;
       if (hooks) await hooks.onWaitingForQuery();
       const queryResult = await trace.external(serviceFor(queryEffect.kind), queryEffect.kind, () =>
-        resolveQuery(queryEffect, currentSession, from),
+        resolveQuery(queryEffect, currentSession, from, event.channel),
       );
 
       const resultEvent: QueryResultEvent = {
@@ -190,7 +191,7 @@ function toConsultaIncidencia(effect: QueryEffect): ConsultaIncidencia {
   return { codigo, establecimientoId, esAnonimo: false, dni: requirePayloadText(effect.payload, ConsultaPayloadKey.DNI, effect.kind) };
 }
 
-async function resolveQuery(effect: QueryEffect, session: Session, from: string): Promise<unknown> {
+async function resolveQuery(effect: QueryEffect, session: Session, from: string, channel: InboundEvent["channel"]): Promise<unknown> {
   const bearer = () => requireSlotText(session.slots, SlotKey.CITA_BEARER, effect.kind);
   const required = (key: string) => requirePayloadText(effect.payload, key, effect.kind);
 
@@ -329,6 +330,7 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
           horaCita: formatHoraCita(required("horaInicio")),
           numeroDocumentoPaciente: required("numeroDocumentoPaciente"),
           ...(effect.payload.referenciaId ? { referenciaId: String(effect.payload.referenciaId) } : {}),
+          canal: CANAL_CITA_MINSA_POR_CANAL[channel],
         },
         bearer(),
       );
