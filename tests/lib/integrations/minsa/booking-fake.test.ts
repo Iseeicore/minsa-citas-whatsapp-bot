@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { bookAppointment } from "@/lib/integrations/minsa/booking";
+import { CanalCitaMinsa } from "@/lib/enums/cita/canal-cita-minsa";
 
 const PORTAL = "https://portal-prueba.example.test";
 
@@ -9,6 +10,7 @@ const params = {
   fechaCita: "20260923",
   horaCita: "1115",
   numeroDocumentoPaciente: "12345678",
+  canal: CanalCitaMinsa.WHATSAPP,
 };
 
 afterEach(() => {

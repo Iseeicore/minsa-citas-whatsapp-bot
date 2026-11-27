@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bookAppointment } from "@/lib/integrations/minsa/booking";
 import { configureLogger, logger } from "@/lib/observability/logger";
+import { CanalCitaMinsa } from "@/lib/enums/cita/canal-cita-minsa";
 
 describe("real MINSA — bookAppointment", () => {
   const params = {
@@ -9,6 +10,7 @@ describe("real MINSA — bookAppointment", () => {
     fechaCita: "20260923",
     horaCita: "1115",
     numeroDocumentoPaciente: "12345678",
+    canal: CanalCitaMinsa.WHATSAPP,
   };
 
   const minsaResponding = (body: string, status: number) => vi.fn().mockResolvedValue(new Response(body, { status }));
@@ -39,7 +41,22 @@ describe("real MINSA — bookAppointment", () => {
       hora_cita: "1115",
       numero_documento_paciente: "12345678",
       referencia_id: "1364486",
+      canal: "WA",
     });
+  });
+
+  it.each([
+    [CanalCitaMinsa.WHATSAPP, "WA"],
+    [CanalCitaMinsa.WEB, "BT"],
+  ])("envía el canal %s a MINSA como %s, con o sin referencia", async (canal, codigoEsperado) => {
+    const fetchMock = minsaResponding(JSON.stringify({ data: { url: "https://x.test/ok" }, message: "ok" }), 200);
+    vi.stubGlobal("fetch", fetchMock);
+
+    await bookAppointment({ ...params, canal }, "bearer-token");
+    await bookAppointment({ ...params, canal, referenciaId: "1364486" }, "bearer-token");
+
+    const cuerpos = fetchMock.mock.calls.map(([, init]) => JSON.parse(String(init?.body)));
+    expect(cuerpos.map((cuerpo) => cuerpo.canal)).toEqual([codigoEsperado, codigoEsperado]);
   });
 
   it("sin referencia (cita normal): el cuerpo no lleva la clave referencia_id", async () => {
