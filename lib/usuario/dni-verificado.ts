@@ -3,6 +3,7 @@ import { logger } from "@/lib/observability/logger";
 import { isValidDniFormat } from "@/lib/fsm/parsing/text/identity-format";
 import { DniVerificadoStatus } from "@/lib/enums/cita/dni-verificado-status";
 import type { DniVerificadoStore } from "@/lib/types/dni-verificado.types";
+import { mapErrorCause } from "@/lib/db/error-cause";
 
 export function createPrismaDniVerificadoStore(): DniVerificadoStore {
   return {
@@ -27,7 +28,7 @@ export async function saveDniVerificado(waId: string, documento: string, store: 
     await store.save(waId, documento.trim());
     return DniVerificadoStatus.SAVED;
   } catch (error) {
-    logger.error("usuario.dni_persist_failed", { error });
+    logger.error("usuario.dni_persist_failed", { diagnostico: mapErrorCause(error).getDiagnostic() });
     return DniVerificadoStatus.FAILED;
   }
 }

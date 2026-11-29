@@ -2,17 +2,14 @@ import type { HandleEvent, Session } from "@/lib/fsm/core/types";
 import { SessionExpiryReason } from "@/lib/enums/session-expiry-reason";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { SessionState } from "@/lib/enums/session-state";
-import { BASE64URL_MINUS, BASE64URL_UNDERSCORE } from "@/lib/constants/regex/integrations";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
-import { isString, isFiniteNumber, isRecord } from "@/lib/utils/type-guards";
+import { isString } from "@/lib/utils/type-guards";
+import { decodeJwtExp } from "@/lib/utils/jwt-expiry";
 import { JwtExpiryStatus } from "@/lib/enums/jwt-expiry-status";
 import { logger } from "@/lib/observability/logger";
 import { fromUnixSeconds } from "@/lib/time/epoch-seconds";
 
-export type JwtExpiry =
-  { status: JwtExpiryStatus.FOUND; exp: number } | { status: JwtExpiryStatus.ABSENT } | { status: JwtExpiryStatus.MALFORMED };
-
-const MALFORMED: JwtExpiry = { status: JwtExpiryStatus.MALFORMED };
+export type { JwtExpiry } from "@/lib/types/jwt-expiry.types";
 
 export const SESSION_IDLE_TIMEOUT_MS = 600_000;
 export const TOKEN_EXPIRY_MARGIN_MS = 30_000;
@@ -54,23 +51,6 @@ function guardedStateOf(state: string, slots: Session["slots"]): string | undefi
 export function resumeStateFor(waitingState: string, slots: Session["slots"] = {}): string | undefined {
   const guarded = guardedStateOf(waitingState, slots);
   return guarded ? (RESUME_STATE_BY_WAITING_STATE[guarded] ?? undefined) : undefined;
-}
-
-export function decodeJwtExp(token: string): JwtExpiry {
-  const parts = token.split(".");
-  if (parts.length !== 3) return MALFORMED;
-
-  const base64 = parts[1].replace(BASE64URL_MINUS, "+").replace(BASE64URL_UNDERSCORE, "/");
-  const padded = base64 + "=".repeat((4 - (base64.length % 4)) % 4);
-  let payload: unknown;
-  try {
-    payload = JSON.parse(atob(padded));
-  } catch {
-    return MALFORMED;
-  }
-  if (!isRecord(payload)) return MALFORMED;
-  if (payload.exp === undefined) return { status: JwtExpiryStatus.ABSENT };
-  return isFiniteNumber(payload.exp) ? { status: JwtExpiryStatus.FOUND, exp: payload.exp } : MALFORMED;
 }
 
 export function detectSessionExpiry(session: Session, event: HandleEvent, now: number): SessionExpiryReason | null {

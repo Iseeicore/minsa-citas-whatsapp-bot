@@ -1,4 +1,5 @@
 import { handleOtherDistrito } from "@/lib/fsm/flows/cita/steps/catalog/no-coverage";
+import { getVerificacionWebFlow } from "@/lib/fsm/routing/verificacion-web";
 import { handleOtherFecha } from "@/lib/fsm/flows/cita/steps/fecha/other-fecha";
 import type { HandleEvent, HandlerResult, InboundEvent, QueryResultEvent, Session } from "@/lib/fsm/core/types";
 import {
@@ -7,6 +8,7 @@ import {
   handleRegistrationWait,
   handleAwaitingOtp,
   handleVerifyPending,
+  continueVerifiedFlow,
 } from "@/lib/fsm/flows/cita/steps/identity/identity";
 import {
   handleAwaitingDistritoAi,
@@ -54,6 +56,8 @@ import { UnknownStateError } from "@/lib/errors/unknown-state-error";
 
 export function handleCita(session: Session, event: HandleEvent): HandlerResult {
   switch (session.state) {
+    case SessionState.CITA_AWAITING_WEB_VERIFICATION:
+      return getVerificacionWebFlow().handleAwaitingVerificacionWeb(session, event, continueVerifiedFlow);
     case SessionState.CITA_AWAITING_TERMINOS:
       return handleAwaitingTerminos(session, event as InboundEvent);
     case SessionState.CITA_TERMINOS_LOOKUP_PENDING:

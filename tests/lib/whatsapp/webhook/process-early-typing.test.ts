@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const state = vi.hoisted(() => ({
   decisions: new Map<string, { action: string; reply?: string }>(),
@@ -7,6 +7,7 @@ const state = vi.hoisted(() => ({
     state.order.push(`typing:${id}`);
   }),
   fixedReply: vi.fn(async () => undefined),
+  stored: vi.fn<(entrada: { data: { contenido?: string } }) => Promise<void>>().mockResolvedValue(undefined),
 }));
 
 vi.mock("@/lib/db/persistence", () => ({ isDatabaseEnabled: () => true }));
@@ -23,7 +24,7 @@ vi.mock("@/lib/db/prisma", () => ({
       return results.length === 2 && results[1] === undefined ? [results[0], { id: "u1" }] : results;
     },
     usuario: { upsert: () => Promise.resolve(undefined) },
-    mensaje: { create: () => Promise.resolve(undefined), updateMany: () => Promise.resolve(undefined) },
+    mensaje: { create: state.stored, updateMany: () => Promise.resolve(undefined) },
   },
 }));
 vi.mock("@/lib/fsm/session/session-store", () => ({
@@ -53,6 +54,8 @@ import { PerimeterAction } from "@/lib/enums/perimeter-action";
 
 const message = (id: string, body = "hola") => ({ id, from_user_id: "wa1", timestamp: "1700000000", type: "text", text: { body } });
 
+afterEach(() => vi.unstubAllEnvs());
+
 describe("the read / typing signal on an inbound message", () => {
   beforeEach(() => {
     state.decisions.clear();
@@ -60,8 +63,22 @@ describe("the read / typing signal on an inbound message", () => {
     vi.clearAllMocks();
   });
 
+  it.each([
+    { texto: "Continuar verificación MINSA-" + "A".repeat(43), secreto: "A".repeat(43) },
+    { texto: "B".repeat(43), secreto: "B".repeat(43) },
+    { texto: "1234", secreto: undefined },
+    { texto: "12345678", secreto: undefined },
+  ])("oculta tokens existentes con flag apagado y conserva datos del flujo legado: $texto", async ({ texto, secreto }) => {
+    vi.stubEnv("WEB_VERIFICATION_ENABLED", "false");
+    await processValue({ messages: [message("privacidad", texto)] } as unknown as Parameters<typeof processValue>[0], { now: Date.now });
+    const contenido = state.stored.mock.calls[0]?.[0]?.data.contenido;
+    expect(state.stored).toHaveBeenCalledOnce();
+    if (secreto) expect(contenido).not.toContain(secreto);
+    else expect(contenido).toBe(texto);
+  });
+
   it("goes out as soon as the perimeter lets the message through, before any database work", async () => {
-    await processValue({ messages: [message("m1")] } as unknown as Parameters<typeof processValue>[0]);
+    await processValue({ messages: [message("m1")] } as unknown as Parameters<typeof processValue>[0], { now: Date.now });
 
     expect(state.typing).toHaveBeenCalledTimes(1);
     expect(state.typing).toHaveBeenCalledWith("m1");
@@ -80,7 +97,7 @@ describe("the read / typing signal on an inbound message", () => {
     };
     const listReply = { ...tapReply, id: "tap2", interactive: { type: "list_reply", list_reply: { id: "1", title: "Uno" } } };
 
-    await processValue({ messages: [tapReply, listReply] } as unknown as Parameters<typeof processValue>[0]);
+    await processValue({ messages: [tapReply, listReply] } as unknown as Parameters<typeof processValue>[0], { now: Date.now });
 
     expect(state.typing).not.toHaveBeenCalled();
     expect(state.order).toContain("handle:tap1");
@@ -96,7 +113,7 @@ describe("the read / typing signal on an inbound message", () => {
       interactive: { type: "button_reply", button_reply: { id: "si", title: "Sí" } },
     };
 
-    await processValue({ messages: [tapReply] } as unknown as Parameters<typeof processValue>[0]);
+    await processValue({ messages: [tapReply] } as unknown as Parameters<typeof processValue>[0], { now: Date.now });
 
     expect(state.typing).toHaveBeenCalledWith("tap3");
   });
@@ -105,7 +122,9 @@ describe("the read / typing signal on an inbound message", () => {
     state.decisions.set("spam", { action: PerimeterAction.DROP });
     state.decisions.set("long", { action: PerimeterAction.REJECT, reply: "Mensaje no reconocido." });
 
-    await processValue({ messages: [message("spam"), message("long", "a".repeat(400))] } as unknown as Parameters<typeof processValue>[0]);
+    await processValue({ messages: [message("spam"), message("long", "a".repeat(400))] } as unknown as Parameters<typeof processValue>[0], {
+      now: Date.now,
+    });
 
     expect(state.typing).not.toHaveBeenCalled();
     expect(state.fixedReply).toHaveBeenCalledWith("wa1", "Mensaje no reconocido.");

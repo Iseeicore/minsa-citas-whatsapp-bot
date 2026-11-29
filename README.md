@@ -51,6 +51,18 @@ REFERENCIAS_ENABLED=false
 TERMINOS_ENABLED=false
 TERMINOS_URL=
 
+# Verificación web de identidad
+WEB_VERIFICATION_ENABLED=false
+DURABLE_INBOX_ENABLED=false
+MINSA_RESPONDE_PUBLIC_URL=
+WEB_VERIFICATION_ENCRYPTION_KEY=
+WHATSAPP_PUBLIC_PHONE_NUMBER=
+WEB_VERIFICATION_WORKER_SECRET=
+WEB_VERIFICATION_WORKER_INTERVAL_MS=
+WEB_VERIFICATION_WORKER_BATCH_SIZE=
+WEB_VERIFICATION_WORKER_TIMEOUT_MS=
+WEB_VERIFICATION_RETENTION_SECONDS=
+
 # Imágenes de evidencia
 EVIDENCE_IMAGE_MAX_MB=5
 MEDIA_STORAGE_BASE_URL=
@@ -127,3 +139,9 @@ Las variables que se agregaron a esta lista, con su valor por defecto:
 ## Borrar la base y migrar desde cero
 
 `RESET_DATABASE_CONFIRM` **borra datos**. Si vale lo mismo que el nombre de la base de `DATABASE_URL`, el arranque borra los esquemas `auditoria`, `catalogo`, `chatbot`, `gestion` e `ia`, las funciones `fn_*` de `public` y el historial de migraciones, y después migra desde cero. Si no coincide, no borra nada y el contenedor no se inicia. Con la variable puesta, cada reinicio vuelve a borrar todo: se usa una sola vez y se quita antes del siguiente arranque.
+
+## Ejecutar el worker de verificación
+
+1. Configura `WEB_VERIFICATION_WORKER_SECRET`, `MINSA_RESPONDE_PUBLIC_URL` y las opciones operativas según [la guía de despliegue](docs/despliegue-minsa.md#recepción-durable-y-worker-de-verificación).
+2. Ejecuta `npm run worker:verificacion` para el ciclo continuo, o `npm run worker:verificacion:una-vez` para una ejecución.
+3. Para admitir mensajes durables, configura `DURABLE_INBOX_ENABLED=true` junto con sus requisitos de persistencia y custodia. Consulta [verificación web](docs/verificacion-web.md) antes de habilitar esa bandera.

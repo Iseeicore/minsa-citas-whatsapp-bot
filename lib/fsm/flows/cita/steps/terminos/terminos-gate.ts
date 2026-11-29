@@ -23,6 +23,7 @@ import { SendType } from "@/lib/enums/send-type";
 import { SessionState } from "@/lib/enums/session-state";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { TerminosResume } from "@/lib/enums/terminos-resume";
+import { beginVerificacionWebIfRequired } from "@/lib/fsm/routing/verificacion-web";
 
 export function buildTerminosEffect(): SendConsentEffect {
   return {
@@ -67,6 +68,8 @@ export function reshowTerminos(session: Session): HandlerResult {
 }
 
 export function startCitaIdentity(session: Session, intro?: string): HandlerResult {
+  const verification = beginVerificacionWebIfRequired(session, session.channel);
+  if (verification) return verification;
   if (channelOf(session) === SessionChannel.WHATSAPP) return askWhatsappDocumento(session, intro);
   const webIntro = intro ?? ASK_DOCUMENTO_TEXT;
   if (!isTerminosRequired(session)) return askCuentaMinsa(session, webIntro);

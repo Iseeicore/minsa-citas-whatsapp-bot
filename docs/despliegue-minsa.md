@@ -200,3 +200,30 @@ El backend de incidencias también trae su script `crear-admin`, que lee `ADMIN_
 - **Sin RENIEC:** el flujo **no se detiene**. El bot pide un nombre o alias, y la incidencia se guarda con el DNI tal como se escribió, sin verificar. Solo el DNI de prueba `12345678` devuelve un nombre.
 - **Para producción en MINSA:** quitar ambas variables.
 - **Para una demostración:** puede dejarse activa de forma temporal, con la justificación que corresponda a MINSA.
+
+## Recepción durable y worker de verificación
+
+El destino `worker` del Dockerfile ejecuta únicamente el proceso de mantenimiento. Tiene entrada propia, no publica puertos, no ejecuta migraciones y no hereda la comprobación HTTP del contenedor de la aplicación. El destino `runtime` conserva el arranque de la aplicación. Las migraciones y los objetos SQL deben estar preparados antes de iniciar el worker.
+
+La ruta `/api/interno/verificacion/mantenimiento` debe quedar bloqueada en el ingreso público. Solo la red operativa del worker debe alcanzarla. La credencial se presenta en la cabecera de autorización; los rechazos de autenticación se registran sin incluirla y tienen un límite independiente del trabajo autorizado.
+
+| Variable | Requisito operativo |
+| --- | --- |
+| `DURABLE_INBOX_ENABLED` | Activa la admisión durable; está apagada por defecto. Desactivarla no detiene el drenado de las filas ya recibidas. |
+| `WEB_VERIFICATION_ENABLED` | Activa el enlace de verificación para WhatsApp. Apagada conserva el flujo de identidad heredado. |
+| `WHATSAPP_PUBLIC_PHONE_NUMBER` | Número internacional público del bot para el retorno al chat, sin signo ni espacios. No es el identificador de teléfono de Meta. |
+| `WEB_VERIFICATION_ENCRYPTION_KEY` | Clave maestra en base64 canónico, con el tamaño definido por el catálogo de límites; también es necesaria para leer las entradas pendientes. Custodia, CSRF y huellas usan subclaves distintas. No debe retirarse mientras existan datos que requieran descifrado. |
+| `WEB_VERIFICATION_WORKER_SECRET` | Credencial del canal operativo, compartida únicamente por el worker y la aplicación. |
+| `MINSA_RESPONDE_PUBLIC_URL` | Origen de la aplicación; requiere HTTPS en producción. HTTP solo se admite en desarrollo o pruebas y sobre loopback. |
+| `WEB_VERIFICATION_WORKER_BATCH_SIZE` | Tamaño del lote de lectura; sus valores predeterminado y máximo los valida la aplicación desde el catálogo de límites. El worker continúa hasta vaciar la cola o alcanzar el plazo. |
+| `WEB_VERIFICATION_WORKER_INTERVAL_MS` | Intervalo entre ejecuciones del mantenimiento. |
+| `WEB_VERIFICATION_WORKER_TIMEOUT_MS` | Plazo de una ejecución, limitado por el tiempo máximo del endpoint. |
+| `WEB_VERIFICATION_RETENTION_SECONDS` | Obligatoria en producción, con el mínimo definido en el catálogo de límites. Un valor ausente o inválido impide la eliminación física, pero permite vencer solicitudes y purgar custodias. |
+
+El procedimiento y el efecto de rotar la clave se describen únicamente en [verificación web](verificacion-web.md#habilitación-y-alcance).
+
+Los mensajes del mismo chat se atienden por orden de recepción mediante una huella HMAC del BSUID. Un fallo de un elemento no impide atender los demás. Las reservas vencidas aplican espera creciente y los intentos tienen un tope. La retención elimina únicamente entradas completadas o fallidas; las pendientes antiguas se conservan y se cuentan en el reporte operativo.
+
+Las llamadas externas mantienen semántica de al menos una ejecución. El aviso de fallo definitivo reserva un único intento mediante CAS: una caída entre esa reserva y el envío puede impedir el aviso. Los reintentos no vuelven a consumir el perímetro de admisión. Los mensajes obsoletos se descartan con el aviso previsto y los repetidos se detectan con las reglas del adaptador; los identificadores de Meta tienen además deduplicación durable.
+
+El enmascarado histórico se solicita mediante la opción operativa `--backfill`. Recorre un conjunto fijado al inicio y guarda su cursor en PostgreSQL; al terminar informa `historicoCompletado` y el proceso finaliza. No forma parte del ciclo normal. Los fragmentos numéricos dentro de texto libre y sin contexto conservado no se interpretan como OTP; la protección de los mensajes entrantes se aplica al escribirlos según el estado del flujo.

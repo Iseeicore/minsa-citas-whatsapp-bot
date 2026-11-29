@@ -1,0 +1,1 @@
+export const DIAGNOSTIC_MAX_CAUSES = 16;

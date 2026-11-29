@@ -1,0 +1,7 @@
+export enum PortalVerificacionStep {
+  DOCUMENTO = "DOCUMENTO",
+  CODIGO = "CODIGO",
+  VINCULO = "VINCULO",
+  FINISHED = "FINALIZADA",
+  UNAVAILABLE = "NO_DISPONIBLE",
+}

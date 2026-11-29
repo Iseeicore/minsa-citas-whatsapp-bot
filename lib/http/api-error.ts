@@ -5,6 +5,15 @@ import { SANDBOX_TEXT_MAX_LENGTH } from "@/lib/constants/sandbox-text-limit";
 import { textoMuyLargoText } from "@/lib/constants/textos/sandbox";
 
 export const API_ERRORS: Record<ApiErrorCode, { status: HttpStatus; message: string }> = {
+  [ApiErrorCode.CONFLICT]: { status: HttpStatus.CONFLICT, message: "El recurso cambió mientras se procesaba la petición." },
+  [ApiErrorCode.TOO_MANY_REQUESTS]: {
+    status: HttpStatus.TOO_MANY_REQUESTS,
+    message: "Se alcanzó el límite de solicitudes. Intenta más tarde.",
+  },
+  [ApiErrorCode.SERVICE_UNAVAILABLE]: {
+    status: HttpStatus.SERVICE_UNAVAILABLE,
+    message: "El servicio no está disponible en este momento.",
+  },
   [ApiErrorCode.INVALID_BODY]: { status: HttpStatus.BAD_REQUEST, message: "El cuerpo de la petición no es válido." },
   [ApiErrorCode.UNAUTHORIZED]: { status: HttpStatus.UNAUTHORIZED, message: "La petición no está autorizada." },
   [ApiErrorCode.FORBIDDEN]: { status: HttpStatus.FORBIDDEN, message: "La petición no tiene permiso para esta operación." },

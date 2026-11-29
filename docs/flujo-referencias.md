@@ -45,6 +45,14 @@ Un mensaje que menciona la referencia sin ser un pedido corto («¿Ya aceptaron 
 
 Las demos del piloto comercial (DNI `10308523` y `47391441`) solo se alcanzan por este servicio: después de iniciar sesión con normalidad, en lugar de consultar MINSA se muestran sus referencias de demostración (`lib/fsm/flows/cita/steps/demo/`). En la cita esos documentos siguen el camino normal.
 
+## Identificación por portal desde WhatsApp
+
+Con `WEB_VERIFICATION_ENABLED=false`, WhatsApp conserva la identificación por documento y OTP. El chat web mantiene su formulario de identidad en ambos casos.
+
+Con la bandera activa, Consultar Referencias conserva el propósito `REFERENCIAS`, emite un enlace temporal y espera en `CITA_AWAITING_WEB_VERIFICATION`. El documento y el código se validan en MinsaResponde. La consulta se ejecuta únicamente después de confirmar el vínculo desde el chat de origen, con la credencial verificada. Agendar conserva el propósito `CITA` y utiliza la misma verificación sin duplicar sus pasos.
+
+La renovación de una sesión vencida emite un enlace con la continuación pendiente. Reenviar mantiene el propósito y la operación; una consulta nueva crea otra operación. Cancelar o escribir `salir` cierra directamente la espera web. El detalle de vigencias y recuperación está en [verificacion-web.md](verificacion-web.md).
+
 ## Pasos
 
 ```

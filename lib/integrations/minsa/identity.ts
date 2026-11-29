@@ -73,13 +73,21 @@ function parseVerifyCode(body: unknown): VerifyCodeResult {
   return { status: VerifyCodeStatus.ERROR };
 }
 
-export async function validateUser(numeroDocumento: string, tipoDocumento: TipoDocumento): Promise<ValidateUserResult> {
+export async function validateUser(
+  numeroDocumento: string,
+  tipoDocumento: TipoDocumento,
+  signal?: AbortSignal,
+): Promise<ValidateUserResult> {
   if (isRealMinsaEnabled()) {
-    const response = await postSigned(MinsaEndpoint.VALIDAR_USUARIO, {
-      numero_documento: numeroDocumento,
-      tipo_documento: tipoDocumento,
-      conversation_id: process.env.MINSA_CONVERSATION_ID_PLACEHOLDER,
-    });
+    const response = await postSigned(
+      MinsaEndpoint.VALIDAR_USUARIO,
+      {
+        numero_documento: numeroDocumento,
+        tipo_documento: tipoDocumento,
+        conversation_id: process.env.MINSA_CONVERSATION_ID_PLACEHOLDER,
+      },
+      signal,
+    );
 
     if (DOCUMENT_NOT_VALID_STATUSES.has(response.status)) {
       return { status: ValidateUserStatus.NOT_VALID };
@@ -100,13 +108,17 @@ export async function validateUser(numeroDocumento: string, tipoDocumento: TipoD
   return { status: ValidateUserStatus.NOT_VALID };
 }
 
-export async function verifyCode(twofaId: string, code: string): Promise<VerifyCodeResult> {
+export async function verifyCode(twofaId: string, code: string, signal?: AbortSignal): Promise<VerifyCodeResult> {
   if (isRealMinsaEnabled()) {
-    const response = await postSigned(MinsaEndpoint.VERIFICAR_CODIGO, {
-      conversation_id: process.env.MINSA_CONVERSATION_ID_PLACEHOLDER,
-      twofa_id: twofaId,
-      code,
-    });
+    const response = await postSigned(
+      MinsaEndpoint.VERIFICAR_CODIGO,
+      {
+        conversation_id: process.env.MINSA_CONVERSATION_ID_PLACEHOLDER,
+        twofa_id: twofaId,
+        code,
+      },
+      signal,
+    );
 
     if (CODE_INVALID_STATUSES.has(response.status)) {
       return { status: VerifyCodeStatus.INVALID };

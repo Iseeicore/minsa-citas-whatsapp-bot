@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { Prisma } from "@prisma/client";
 
 const db = vi.hoisted(() => ({ upsert: vi.fn() }));
 
@@ -48,5 +49,33 @@ describe("saveDniVerificado", () => {
 
   it("the memory store keeps it without a database", async () => {
     await expect(saveDniVerificado(WA_ID, DNI, createMemoryDniVerificadoStore())).resolves.toBe(DniVerificadoStatus.SAVED);
+  });
+
+  it("keeps Prisma diagnostics and internal frames without SQL, document, token or chat id", async () => {
+    const lines = captureLogs();
+    const message = `SELECT datos WHERE dni='${DNI}' AND llave='SECRETO_MARCADOR'`;
+    const error = new Prisma.PrismaClientKnownRequestError(message, { code: "P2002", clientVersion: "prueba" });
+    const sourceFrame = "    at guardar (C:/Users/persona_privada/repo/node_modules/@prisma/client/runtime/library.js:11:22)";
+    error.stack = `${error.name}: ${message}\n${sourceFrame}`;
+
+    expect(
+      await saveDniVerificado(WA_ID, DNI, {
+        save: async () => {
+          throw error;
+        },
+      }),
+    ).toBe(DniVerificadoStatus.FAILED);
+
+    expect(lines).toEqual([
+      expect.objectContaining({
+        event: "usuario.dni_persist_failed",
+        diagnostico: {
+          sourceType: "PrismaClientKnownRequestError",
+          sourceCode: "P2002",
+          sourceTrace: [sourceFrame],
+        },
+      }),
+    ]);
+    expect(JSON.stringify(lines)).not.toMatch(/SELECT|SECRETO_MARCADOR|12345678|45678912|51999000111/);
   });
 });

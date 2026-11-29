@@ -19,6 +19,10 @@ import { readNumber, readString } from "@/lib/utils/record-readers";
 import { HttpStatus } from "@/lib/enums/http-status";
 import { whatsappListRows } from "@/lib/utils/whatsapp-list-rows";
 import { toWhatsAppEffects } from "@/lib/whatsapp/consent-effects";
+import { assertEntradaDurableActive } from "@/lib/whatsapp/inbound/entrada-durable-context";
+import { InvalidEntradaDurableError } from "@/lib/errors/invalid-entrada-durable-error";
+import { EntradaDurableErrorCode } from "@/lib/enums/verificacion/entrada-durable-error-code";
+import { findWebVerificacionLinkToken, redactVerificacionSendDiagnostic } from "@/lib/whatsapp/privacidad-verificacion-web";
 
 export type GraphPost = { status: GraphPostStatus.ANSWERED; response: Response } | { status: GraphPostStatus.NOT_CONFIGURED };
 
@@ -101,6 +105,7 @@ function withinLimits(waId: string, effect: ChannelSendEffect): ChannelSendEffec
 }
 
 async function postGraphMessage(body: Record<string, unknown>): Promise<GraphPost> {
+  await assertEntradaDurableActive();
   const target = findGraphMessagesTarget();
   if (target.status === GraphTargetStatus.MISSING_VARIABLE) return { status: GraphPostStatus.NOT_CONFIGURED };
   const response = await timedFetch("meta", "messages", target.url, {
@@ -111,12 +116,20 @@ async function postGraphMessage(body: Record<string, unknown>): Promise<GraphPos
   return { status: GraphPostStatus.ANSWERED, response };
 }
 
-async function trySend(waId: string, effect: ChannelSendEffect): Promise<Response | undefined> {
+function isExpiredEntradaLease(error: unknown): error is InvalidEntradaDurableError {
+  return error instanceof InvalidEntradaDurableError && error.code === EntradaDurableErrorCode.LEASE_EXPIRED;
+}
+
+async function trySend(waId: string, effect: ChannelSendEffect, verificacionToken?: string): Promise<Response | undefined> {
   try {
     const post = await postGraphMessage(buildGraphBody(waId, effect));
     return post.status === GraphPostStatus.ANSWERED ? post.response : undefined;
   } catch (err) {
-    logger.error("whatsapp.send_failed", { operation: WhatsAppSendOperation.SEND_EFFECT, waId: tail(waId), error: err });
+    if (isExpiredEntradaLease(err)) throw err;
+    logger.error(
+      "whatsapp.send_failed",
+      redactVerificacionSendDiagnostic({ operation: WhatsAppSendOperation.SEND_EFFECT, waId: tail(waId), error: err }, verificacionToken),
+    );
     return undefined;
   }
 }
@@ -134,16 +147,19 @@ async function readGraphError(response: Response): Promise<Record<string, unknow
   return { status: response.status, errorCodeNumber: readNumber(error, "code"), errorMessage: readString(error, "message") };
 }
 
-async function logRejection(waId: string, effect: ChannelSendEffect, response: Response): Promise<void> {
-  logger.error("outbound.rejected", { waId: tail(waId), kind: effect.kind, ...(await readGraphError(response)) });
+async function logRejection(waId: string, effect: ChannelSendEffect, response: Response, verificacionToken?: string): Promise<void> {
+  logger.error(
+    "outbound.rejected",
+    redactVerificacionSendDiagnostic({ waId: tail(waId), kind: effect.kind, ...(await readGraphError(response)) }, verificacionToken),
+  );
 }
 
-async function readSentMessageId(response: Response): Promise<string | undefined> {
+async function readSentMessageId(response: Response, verificacionToken?: string): Promise<string | undefined> {
   let body: unknown;
   try {
     body = await response.json();
   } catch (error) {
-    logger.warn("whatsapp.sent_without_id", { reason: "unreadable_body", error });
+    logger.warn("whatsapp.sent_without_id", redactVerificacionSendDiagnostic({ reason: "unreadable_body", error }, verificacionToken));
     return undefined;
   }
   const messages = isRecord(body) && Array.isArray(body.messages) ? body.messages : [];
@@ -153,8 +169,13 @@ async function readSentMessageId(response: Response): Promise<string | undefined
   return messageId;
 }
 
-async function recordDelivered(conversationId: string | undefined, text: string, response: Response): Promise<SendOutcome> {
-  const messageId = await readSentMessageId(response);
+async function recordDelivered(
+  conversationId: string | undefined,
+  text: string,
+  response: Response,
+  verificacionToken?: string,
+): Promise<SendOutcome> {
+  const messageId = await readSentMessageId(response, verificacionToken);
   if (conversationId !== undefined) await recordOutboundMessage(conversationId, text, messageId ?? null, ACTOR_SISTEMA_BOT);
   return messageId === undefined ? { kind: SendOutcomeKind.SENT_NO_ID } : { kind: SendOutcomeKind.SENT, messageId };
 }
@@ -177,30 +198,41 @@ function sendCtaUrlMessage(waId: string, params: { bodyText: string; buttonText:
 }
 
 async function sendAndRecordMessage(conversationId: string | undefined, waId: string, effect: ChannelSendEffect): Promise<SendOutcome> {
+  const verificacionToken = effect.kind === SendType.CTA_URL ? findWebVerificacionLinkToken(effect.url) : undefined;
+  const recordVerificacionDelivery = (sentEffect: ChannelSendEffect, deliveryResponse: Response) =>
+    recordDelivered(conversationId, verificacionToken ? effect.text : sentEffect.text, deliveryResponse, verificacionToken);
   const outbound = withinLimits(waId, effect);
-  const response = await trySend(waId, outbound);
+  const response = await trySend(waId, outbound, verificacionToken);
   if (!response) return FAILED;
-  if (response.ok) return recordDelivered(conversationId, outbound.text, response);
+  if (response.ok) return recordVerificacionDelivery(outbound, response);
 
-  await logRejection(waId, outbound, response);
+  await logRejection(waId, outbound, response, verificacionToken);
   if (outbound.kind === SendType.TEXT || response.status !== HttpStatus.BAD_REQUEST) return toRejectedOutcome(response);
 
   const fallback = toNumberedTextEffect(outbound);
-  const retry = await trySend(waId, fallback);
+  const retry = await trySend(waId, fallback, verificacionToken);
   if (!retry) return FAILED;
   if (!retry.ok) {
-    await logRejection(waId, fallback, retry);
+    await logRejection(waId, fallback, retry, verificacionToken);
     return toRejectedOutcome(retry);
   }
-  return recordDelivered(conversationId, fallback.text, retry);
+  return recordVerificacionDelivery(fallback, retry);
 }
 
 export async function sendWhatsAppEffect(waId: string, effect: ChannelSendEffect): Promise<GraphPost> {
   return postGraphMessage(buildGraphBody(waId, withinLimits(waId, effect)));
 }
 
-export async function logSendFailure(operation: WhatsAppSendOperation, waId: string, response: Response): Promise<void> {
-  logger.error("whatsapp.send_failed", { operation, waId: tail(waId), ...(await readGraphError(response)) });
+export async function logSendFailure(
+  operation: WhatsAppSendOperation,
+  waId: string,
+  response: Response,
+  verificacionToken?: string,
+): Promise<void> {
+  logger.error(
+    "whatsapp.send_failed",
+    redactVerificacionSendDiagnostic({ operation, waId: tail(waId), ...(await readGraphError(response)) }, verificacionToken),
+  );
 }
 
 export async function sendTypingIndicator(inboundMessageId: string): Promise<void> {
@@ -231,22 +263,27 @@ export async function sendAndRecordCtaUrl(
   waId: string,
   params: { bodyText: string; buttonText: string; url: string },
 ): Promise<SendOutcome> {
+  const verificacionToken = findWebVerificacionLinkToken(params.url);
   let post: GraphPost;
   try {
     post = await sendCtaUrlMessage(waId, params);
   } catch (err) {
-    logger.error("whatsapp.send_failed", { operation: WhatsAppSendOperation.SEND_CTA_URL, waId: tail(waId), error: err });
+    if (isExpiredEntradaLease(err)) throw err;
+    logger.error(
+      "whatsapp.send_failed",
+      redactVerificacionSendDiagnostic({ operation: WhatsAppSendOperation.SEND_CTA_URL, waId: tail(waId), error: err }, verificacionToken),
+    );
     return FAILED;
   }
   if (post.status === GraphPostStatus.NOT_CONFIGURED) return FAILED;
 
   const { response } = post;
   if (!response.ok) {
-    await logSendFailure(WhatsAppSendOperation.SEND_CTA_URL, waId, response);
+    await logSendFailure(WhatsAppSendOperation.SEND_CTA_URL, waId, response, verificacionToken);
     return toRejectedOutcome(response);
   }
 
-  return recordDelivered(conversationId, params.bodyText, response);
+  return recordDelivered(conversationId, params.bodyText, response, verificacionToken);
 }
 
 export async function sendOperatorText(waId: string, text: string): Promise<SendOutcome> {

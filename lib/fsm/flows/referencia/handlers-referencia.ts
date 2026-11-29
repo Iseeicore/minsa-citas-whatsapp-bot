@@ -16,7 +16,7 @@ import { tieneReferenciasSeleccionables } from "@/lib/fsm/flows/cita/steps/booki
 import { handleOtherReference } from "@/lib/fsm/flows/referencia/other-reference";
 import { closeReferencia } from "@/lib/fsm/flows/referencia/close-reference";
 import { beginReverification } from "@/lib/fsm/flows/cita/steps/identity/reverification";
-import type { HandleEvent, HandlerResult, InboundEvent, QueryResultEvent, Session } from "@/lib/fsm/core/types";
+import type { HandleEvent, HandlerResult, InboundEvent, QueryResultEvent, Session, SessionChannel } from "@/lib/fsm/core/types";
 import type { ListReferencesResult } from "@/lib/integrations/minsa/types";
 import {
   REFERENCIA_CITA_OFFER_BUTTONS,
@@ -36,13 +36,20 @@ import { SessionState } from "@/lib/enums/session-state";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { UnknownStateError } from "@/lib/errors/unknown-state-error";
 import { InternalEventType } from "@/lib/enums/internal-event-type";
+import { beginVerificacionWebIfRequired } from "@/lib/fsm/routing/verificacion-web";
+import { omitSolicitudVerificacionSlots } from "@/lib/fsm/session/solicitud-verificacion-slots";
 
-export function beginReferencias(slots: Session["slots"]): HandlerResult {
+export function beginReferencias(slots: Session["slots"], channel?: SessionChannel): HandlerResult {
   const next: Session = {
     state: SessionState.CITA_AWAITING_DNI,
-    slots: { ...omitSlot(slots, SlotKey.INITIAL_MESSAGE_TEXT), [SlotKey.POST_LOGIN_FLOW]: PostLoginFlow.REFERENCIAS },
+    slots: {
+      ...omitSolicitudVerificacionSlots(omitSlot(slots, SlotKey.INITIAL_MESSAGE_TEXT)),
+      [SlotKey.POST_LOGIN_FLOW]: PostLoginFlow.REFERENCIAS,
+    },
     counters: {},
   };
+  const verification = beginVerificacionWebIfRequired(next, channel);
+  if (verification) return verification;
   return buildResult(next, [sendText(REFERENCIA_LOGIN_REQUIRED_TEXT)]);
 }
 
@@ -104,7 +111,7 @@ const REFERENCIA_HANDLER_BY_STATE = new Map<string, (session: Session, event: Ha
 const CURRENT_SESSION_STATES = new Set<string>(Object.values(SessionState));
 
 function restartRetiredReferencia(session: Session): HandlerResult {
-  return withNote(beginReferencias({}), { kind: "retired_state", level: "warn", detail: { state: session.state } });
+  return withNote(beginReferencias({}, session.channel), { kind: "retired_state", level: "warn", detail: { state: session.state } });
 }
 
 export function handleReferencia(session: Session, event: HandleEvent): HandlerResult {

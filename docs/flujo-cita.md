@@ -2,6 +2,14 @@
 
 Mapa de cada paso del flujo de cita: qué envía el bot (lista, botones o texto), qué texto libre entiende, qué pasa con varias coincidencias y cada rama de error. Sirve para QA, para el diseño de conversaciones y para ubicar un bug. Refleja el código de `lib/fsm/` en la rama de trabajo local.
 
+## Identificación por portal desde WhatsApp
+
+Con `WEB_VERIFICATION_ENABLED=false`, WhatsApp conserva los pasos de documento y OTP descritos en este árbol. El chat web conserva su formulario de identidad independientemente de esa bandera.
+
+Con `WEB_VERIFICATION_ENABLED=true`, la identificación inicial, la reverificación y la renovación de sesión de WhatsApp emiten un enlace y esperan en `CITA_AWAITING_WEB_VERIFICATION`. El ciudadano completa documento y código en MinsaResponde y confirma desde el chat de origen mediante el enlace de retorno. Solo entonces se asocia el documento y se continúa hacia referencias, el paso pendiente o distrito. No se piden documento ni código en WhatsApp durante esa espera.
+
+Reenviar reemplaza el enlace conservando la operación; cancelar o escribir `salir` cierra directamente esa espera. Si la bandera se apaga mientras espera, se informa indisponibilidad y se ofrece cancelar. Los casos de vencimiento, confirmación desde otro chat y recuperación ante fallos están en [verificacion-web.md](verificacion-web.md).
+
 ## Leyenda
 
 | Símbolo | Qué envía el bot |

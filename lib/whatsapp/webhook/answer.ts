@@ -22,6 +22,8 @@ import type { LatencyMarks } from "@/lib/observability/inbound-latency";
 import { TURN_FAILURE_TEXT } from "@/lib/constants/textos/fallas";
 import { MENSAJE_NO_SOPORTADO_TEXT } from "@/lib/constants/textos/seguridad";
 import { trackDelivery, withInteractiveTracking } from "@/lib/fsm/core/interactive-reply";
+import { assertEntradaDurableActive } from "@/lib/whatsapp/inbound/entrada-durable-context";
+import type { WhatsappAnswerOptions } from "@/lib/types/verificacion/custodia-verificacion-whatsapp.types";
 
 const TYPING_DELAY_MS = 1000;
 
@@ -76,6 +78,7 @@ async function answerFirstContact(message: WhatsAppMessage, conversationId: stri
       waId,
       { from: waId, type: "text", text: firstContactText, messageId: message.id, channel: "whatsapp" },
       {
+        onBeforeEffect: assertEntradaDurableActive,
         onSend: async (effect) => {
           delivered += 1;
           return deliver(effect);
@@ -95,20 +98,26 @@ async function answerFirstContact(message: WhatsAppMessage, conversationId: stri
     const deliver = deliverTo(message, conversationId, marks);
     let tracking: InteractiveTracking = { consumed: false };
     for (const effect of toSend) {
+      await assertEntradaDurableActive();
       tracking = trackDelivery(trace, tracking, effect, await deliver(effect));
     }
 
     const session = withInteractiveTracking(first.session, tracking);
+    await assertEntradaDurableActive();
     await saveSession(waId, session);
     trace.complete({ session, sentCount: toSend.length });
   });
+}
+
+function captureVerificacionBeforeTurn(message: WhatsAppMessage, state: string, options: WhatsappAnswerOptions | undefined) {
+  return options?.custody?.captureSolicitudBeforeVinculo(message.from_user_id, state, message.text?.body);
 }
 
 export async function answerMessage(
   message: WhatsAppMessage,
   conversationId: string | undefined,
   marks?: LatencyMarks,
-  mediaIds?: string[],
+  options?: WhatsappAnswerOptions,
 ): Promise<void> {
   const waId = message.from_user_id;
   const existingSession = await findSession(waId);
@@ -118,7 +127,8 @@ export async function answerMessage(
     return;
   }
 
-  const inboundEvent = await toInboundEvent(waId, message, existingSession.state, mediaIds);
+  const inboundEvent = await toInboundEvent(waId, message, existingSession.state, options?.mediaIds);
+  await assertEntradaDurableActive();
   if (inboundEvent === undefined) {
     logger.info("webhook.unsupported_message", { waId: tail(waId), messageType: message.type, state: existingSession.state });
     await sendFixedReply(waId, MENSAJE_NO_SOPORTADO_TEXT);
@@ -126,6 +136,7 @@ export async function answerMessage(
   }
 
   const first = firstSendMarker(marks);
+  const verificationRequest = await captureVerificacionBeforeTurn(message, existingSession.state, options);
   const deliver = async (effect: SendEffect): Promise<SendOutcome> => {
     first.beforeSend();
     await sendTypingIndicator(message.id);
@@ -136,20 +147,24 @@ export async function answerMessage(
   };
 
   let delivered = 0;
-  const { sent } = await runTurnUnlocked(
-    waId,
-    { ...inboundEvent, messageId: message.id, channel: "whatsapp" },
-    {
-      onSend: async (effect) => {
-        delivered += 1;
-        return deliver(effect);
+  try {
+    const { sent } = await runTurnUnlocked(
+      waId,
+      { ...inboundEvent, messageId: message.id, channel: "whatsapp" },
+      {
+        onBeforeEffect: assertEntradaDurableActive,
+        onSend: async (effect) => {
+          delivered += 1;
+          return deliver(effect);
+        },
+        onWaitingForQuery: () => sendTypingIndicator(message.id),
+        onAccepted: () => sendTypingIndicator(message.id),
       },
-      onWaitingForQuery: () => sendTypingIndicator(message.id),
-      onAccepted: () => sendTypingIndicator(message.id),
-    },
-  );
-
-  for (const effect of sent.slice(delivered)) await deliver(effect);
+    );
+    for (const effect of sent.slice(delivered)) await deliver(effect);
+  } finally {
+    await options?.custody?.purgeCustodiaAfterCheckpoint(verificationRequest);
+  }
 }
 
 export async function sendFixedReply(waId: string, text: string): Promise<void> {

@@ -1,0 +1,11 @@
+export const VERIFICACION_KEY_ENCODING = "base64";
+export const VERIFICACION_TOKEN_ENCODING = "base64url";
+export const VERIFICACION_HASH_ALGORITHM = "sha256";
+export const VERIFICACION_ENCRYPTION_ALGORITHM = "aes-256-gcm";
+export const VERIFICACION_ENVELOPE_VERSION = "v1";
+export const VERIFICACION_ADDITIONAL_DATA_SCOPE = "solicitud_verificacion";
+export const VERIFICACION_DERIVATION_SALT = "minsa-verificacion-web:v1";
+export const VERIFICACION_HASH_ENCODING = "hex";
+export const VERIFICACION_TEXT_ENCODING = "utf8";
+export const VERIFICACION_ENVELOPE_SEPARATOR = ".";
+export const VERIFICACION_CSRF_SEPARATOR = "\0";

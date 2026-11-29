@@ -51,12 +51,15 @@ describe("processValue with several messages in one delivery", () => {
   });
 
   it("stores every message before any of them waits for its window, so they can be merged", async () => {
-    await processValue({
-      messages: [
-        { id: "m1", from_user_id: "wa1", timestamp: "1700000000", type: "text", text: { body: "hola" } },
-        { id: "m2", from_user_id: "wa1", timestamp: "1700000001", type: "text", text: { body: "quiero una cita" } },
-      ],
-    } as unknown as Parameters<typeof processValue>[0]);
+    await processValue(
+      {
+        messages: [
+          { id: "m1", from_user_id: "wa1", timestamp: "1700000000", type: "text", text: { body: "hola" } },
+          { id: "m2", from_user_id: "wa1", timestamp: "1700000001", type: "text", text: { body: "quiero una cita" } },
+        ],
+      } as unknown as Parameters<typeof processValue>[0],
+      { now: Date.now },
+    );
 
     expect(state.started).toEqual(["m1", "m2"]);
   });
