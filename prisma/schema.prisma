@@ -330,6 +330,7 @@ model Mensaje {
   estadoMensajeId     Int       @default(1) @map("estado_mensaje_id") @db.SmallInt
   fechaHora           DateTime  @map("fecha_hora") @db.Timestamptz(3)
   procesadoEn         DateTime? @map("procesado_en") @db.Timestamptz(3)
+  entradaDurable      Boolean   @default(false) @map("entrada_durable")
   versionFila         Int       @default(1) @map("version_fila")
   fechaCreacion       DateTime  @default(now()) @map("fecha_creacion") @db.Timestamptz(3)
   usuarioCreacion     String    @default(dbgenerated("CURRENT_USER")) @map("usuario_creacion")
@@ -509,6 +510,121 @@ model AceptacionTerminos {
 
   @@index([waId, flujo, documento, version], map: "ix_aceptacion_terminos_wa_id_flujo_documento_version")
   @@map("aceptacion_terminos")
+  @@schema("chatbot")
+}
+
+model SolicitudVerificacion {
+  id                  String    @id(map: "pk_solicitud_verificacion") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  waId                String    @map("wa_id")
+  proposito           String
+  operacionId         String    @map("operacion_id") @db.Uuid
+  generacion          Int
+  versionFila         Int       @default(1) @map("version_fila")
+  estado              String    @default("PENDIENTE_DOCUMENTO")
+  estadoReanudacion   String    @map("estado_reanudacion")
+  hashTokenInicio     String    @unique(map: "uq_solicitud_verificacion_hash_token_inicio") @map("hash_token_inicio") @db.VarChar(64)
+  hashSesionWeb       String?   @unique(map: "uq_solicitud_verificacion_hash_sesion_web") @map("hash_sesion_web") @db.VarChar(64)
+  sesionWebCreadaEn   DateTime? @map("sesion_web_creada_en") @db.Timestamptz(3)
+  nonceVinculoCifrado String?   @map("nonce_vinculo_cifrado")
+  hashNonceVinculo    String?   @unique(map: "uq_solicitud_verificacion_hash_nonce_vinculo") @map("hash_nonce_vinculo") @db.VarChar(64)
+  venceVinculoEn      DateTime? @map("vence_vinculo_en") @db.Timestamptz(3)
+  twofaId             String?   @map("twofa_id")
+  tipoDocumento       String?   @map("tipo_documento")
+  documentoCifrado    String?   @map("documento_cifrado")
+  bearerCifrado       String?   @map("bearer_cifrado")
+  credencialVenceEn   DateTime? @map("credencial_vence_en") @db.Timestamptz(3)
+  intentosDocumento   Int       @default(0) @map("intentos_documento")
+  intentosCodigo      Int       @default(0) @map("intentos_codigo")
+  reenviosCodigo      Int       @default(0) @map("reenvios_codigo")
+  intentosVinculo     Int       @default(0) @map("intentos_vinculo")
+  venceEn             DateTime  @map("vence_en") @db.Timestamptz(3)
+  completadaEn        DateTime? @map("completada_en") @db.Timestamptz(3)
+  custodiaPurgadaEn   DateTime? @map("custodia_purgada_en") @db.Timestamptz(3)
+  fechaCreacion       DateTime  @default(now()) @map("fecha_creacion") @db.Timestamptz(3)
+  usuarioCreacion     String    @default(dbgenerated("CURRENT_USER")) @map("usuario_creacion")
+  fechaModificacion   DateTime  @default(now()) @map("fecha_modificacion") @db.Timestamptz(3)
+  usuarioModificacion String    @default(dbgenerated("CURRENT_USER")) @map("usuario_modificacion")
+
+  @@unique([waId, proposito, generacion], map: "uq_solicitud_verificacion_generacion")
+  @@index([estado, venceEn], map: "ix_solicitud_verificacion_estado_vence")
+  @@index([venceEn], map: "ix_solicitud_verificacion_vence")
+  @@map("solicitud_verificacion")
+  @@schema("chatbot")
+}
+
+model LimiteVerificacion {
+  versionFila         Int      @default(1) @map("version_fila")
+  ambito              String
+  claveHash           String   @map("clave_hash") @db.VarChar(64)
+  utilizados          Int      @default(0)
+  venceEn             DateTime @map("vence_en") @db.Timestamptz(3)
+  fechaCreacion       DateTime @default(now()) @map("fecha_creacion") @db.Timestamptz(3)
+  usuarioCreacion     String   @default(dbgenerated("CURRENT_USER")) @map("usuario_creacion")
+  fechaModificacion   DateTime @default(now()) @map("fecha_modificacion") @db.Timestamptz(3)
+  usuarioModificacion String   @default(dbgenerated("CURRENT_USER")) @map("usuario_modificacion")
+
+  @@id([ambito, claveHash], map: "pk_limite_verificacion")
+  @@index([venceEn], map: "ix_limite_verificacion_vence")
+  @@map("limite_verificacion")
+  @@schema("chatbot")
+}
+
+model SecuenciaVerificacion {
+  versionFila         Int      @default(1) @map("version_fila")
+  hashEmisor          String   @map("hash_emisor") @db.VarChar(64)
+  proposito           String
+  ultimaGeneracion    Int      @map("ultima_generacion")
+  fechaCreacion       DateTime @default(now()) @map("fecha_creacion") @db.Timestamptz(3)
+  usuarioCreacion     String   @default(dbgenerated("CURRENT_USER")) @map("usuario_creacion")
+  fechaModificacion   DateTime @default(now()) @map("fecha_modificacion") @db.Timestamptz(3)
+  usuarioModificacion String   @default(dbgenerated("CURRENT_USER")) @map("usuario_modificacion")
+
+  @@id([hashEmisor, proposito], map: "pk_secuencia_verificacion")
+  @@map("secuencia_verificacion")
+  @@schema("chatbot")
+}
+
+model ProgresoEnmascaradoMensaje {
+  id                  String    @id(map: "pk_progreso_enmascarado_mensaje")
+  corteEn             DateTime  @map("corte_en") @db.Timestamptz(3)
+  ultimaFecha         DateTime? @map("ultima_fecha") @db.Timestamptz(3)
+  ultimoId            String?   @map("ultimo_id") @db.Uuid
+  completadoEn        DateTime? @map("completado_en") @db.Timestamptz(3)
+  versionFila         Int       @default(1) @map("version_fila")
+  fechaCreacion       DateTime  @default(now()) @map("fecha_creacion") @db.Timestamptz(3)
+  usuarioCreacion     String    @default(dbgenerated("CURRENT_USER")) @map("usuario_creacion")
+  fechaModificacion   DateTime  @default(now()) @map("fecha_modificacion") @db.Timestamptz(3)
+  usuarioModificacion String    @default(dbgenerated("CURRENT_USER")) @map("usuario_modificacion")
+
+  @@map("progreso_enmascarado_mensaje")
+  @@schema("chatbot")
+}
+
+model EntradaDurableWhatsapp {
+  versionFila         Int       @default(1) @map("version_fila")
+  id                  String    @id(map: "pk_entrada_durable_whatsapp") @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ordenRecepcion      BigInt    @unique(map: "uq_entrada_durable_whatsapp_orden") @default(autoincrement()) @map("orden_recepcion")
+  claveDeduplicacion  String    @unique(map: "uq_entrada_durable_whatsapp_clave") @map("clave_deduplicacion") @db.VarChar(64)
+  claveOrden          String    @map("clave_orden") @db.VarChar(64)
+  mensajeMetaId       String?   @map("mensaje_meta_id")
+  contenidoCifrado    String?   @map("contenido_cifrado")
+  estado              String    @default("PENDIENTE")
+  intentos            Int       @default(0)
+  versionReclamo      Int       @default(0) @map("version_reclamo")
+  tokenReclamo        String?   @map("token_reclamo") @db.Uuid
+  reclamoVenceEn      DateTime? @map("reclamo_vence_en") @db.Timestamptz(3)
+  disponibleEn        DateTime  @default(now()) @map("disponible_en") @db.Timestamptz(3)
+  completadaEn        DateTime? @map("completada_en") @db.Timestamptz(3)
+  fallidaEn           DateTime? @map("fallida_en") @db.Timestamptz(3)
+  fechaCreacion       DateTime  @default(now()) @map("fecha_creacion") @db.Timestamptz(3)
+  usuarioCreacion     String    @default(dbgenerated("CURRENT_USER")) @map("usuario_creacion")
+  fechaModificacion   DateTime  @default(now()) @map("fecha_modificacion") @db.Timestamptz(3)
+  usuarioModificacion String    @default(dbgenerated("CURRENT_USER")) @map("usuario_modificacion")
+
+  @@index([estado, disponibleEn], map: "ix_entrada_durable_whatsapp_pendiente")
+  @@index([reclamoVenceEn], map: "ix_entrada_durable_whatsapp_reclamo")
+  @@index([fechaCreacion], map: "ix_entrada_durable_whatsapp_fecha")
+  @@map("entrada_durable_whatsapp")
   @@schema("chatbot")
 }
 

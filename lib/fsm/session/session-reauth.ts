@@ -13,6 +13,7 @@ import { SessionState } from "@/lib/enums/session-state";
 import { REAUTH_ASK_DOCUMENTO_TEXT, REAUTH_SENDING_CODIGO_TEXT } from "@/lib/constants/textos/cita-identidad";
 import { ReauthButtonId } from "@/lib/enums/botones/reauth-button-id";
 import { isString } from "@/lib/utils/type-guards";
+import { beginVerificacionWebIfRequired } from "@/lib/fsm/routing/verificacion-web";
 
 const TRANSIENT_BOOKING_SLOTS = [
   SlotKey.CITA_BEARER,
@@ -38,6 +39,9 @@ export function beginSessionReauth(session: Session): HandlerResult {
   const resumeState = resumeStateFor(session.state, session.slots);
   if (resumeState) next.slots[SlotKey.CITA_RESUME_STATE] = resumeState;
 
+  const verification = beginVerificacionWebIfRequired(next, session.channel);
+  if (verification) return verification;
+
   return buildResult(next, [reauthPrompt()]);
 }
 
@@ -47,22 +51,23 @@ export function handleAwaitingReauth(session: Session, event: InboundEvent): Han
 
   if (tapped === ReauthButtonId.NO || typed === Confirmation.NO) return askToLeave(session, "reauth");
 
-  if (tapped === ReauthButtonId.YES || typed === Confirmation.YES) {
-    const dni = session.slots[SlotKey.CITA_DNI];
-    const next: Session = { state: SessionState.CITA_AWAITING_DNI, slots: { ...session.slots }, counters: { ...session.counters } };
+  const verification = beginVerificacionWebIfRequired(session, event.channel);
+  if (verification) return verification;
 
-    if (!isString(dni) || dni === "") {
-      return buildResult(next, [sendText(REAUTH_ASK_DOCUMENTO_TEXT)]);
-    }
-
-    next.state = SessionState.CITA_VALIDATE_PENDING;
-    next.slots[SlotKey.CITA_DNI_PENDING] = dni;
-    return buildResult(next, [sendText(REAUTH_SENDING_CODIGO_TEXT), validateUserQuery(dni)]);
-  }
+  if (tapped === ReauthButtonId.YES || typed === Confirmation.YES) return requestIdentityReauth(session);
 
   return withNote(buildResult(session, [reauthPrompt()]), {
     kind: "confirmation_unknown",
     level: "warn",
     detail: { step: "session_reauth" },
   });
+}
+
+function requestIdentityReauth(session: Session): HandlerResult {
+  const dni = session.slots[SlotKey.CITA_DNI];
+  const next: Session = { state: SessionState.CITA_AWAITING_DNI, slots: { ...session.slots }, counters: { ...session.counters } };
+  if (!isString(dni) || dni === "") return buildResult(next, [sendText(REAUTH_ASK_DOCUMENTO_TEXT)]);
+  next.state = SessionState.CITA_VALIDATE_PENDING;
+  next.slots[SlotKey.CITA_DNI_PENDING] = dni;
+  return buildResult(next, [sendText(REAUTH_SENDING_CODIGO_TEXT), validateUserQuery(dni)]);
 }

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { bookAppointment } from "@/lib/integrations/minsa/booking";
 import { fetchCatalogItems } from "@/lib/integrations/minsa/catalog-pipeline";
 import { MinsaEndpoint } from "@/lib/enums/minsa-endpoint";
+import { CanalCitaMinsa } from "@/lib/enums/cita/canal-cita-minsa";
 import { configureLogger } from "@/lib/observability/logger";
 import { getLoginUrl, minsaDigitalAppUrl, minsaDigitalOrigin, minsaDigitalUrl, postWithBearer } from "@/lib/integrations/minsa/wire";
 
@@ -113,6 +114,7 @@ describe("los llamantes tratan el corte como un error del MINSA", () => {
       fechaCita: "20260923",
       horaCita: "1115",
       numeroDocumentoPaciente: "12345678",
+      canal: CanalCitaMinsa.WHATSAPP,
     };
 
     await expect(bookAppointment(params, "token")).resolves.toEqual({ status: "unavailable" });

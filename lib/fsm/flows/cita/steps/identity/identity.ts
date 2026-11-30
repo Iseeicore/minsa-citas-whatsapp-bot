@@ -35,12 +35,15 @@ import { slotText } from "@/lib/fsm/core/slot-readers";
 import { isString } from "@/lib/utils/type-guards";
 import { stringOrUndefined } from "@/lib/utils/text-values";
 import { MAX_REGISTRATION_CHECKS, MAX_OTP_ATTEMPTS } from "@/lib/constants/limits/cita";
+import { beginVerificacionWebIfRequired } from "@/lib/fsm/routing/verificacion-web";
 
 function registrationRetryButtons(text: string) {
   return sendButtons(text, REGISTRATION_BUTTONS);
 }
 
 export function handleAwaitingDni(session: Session, event: InboundEvent): HandlerResult {
+  const webVerification = beginVerificacionWebIfRequired(session, event.channel);
+  if (webVerification) return webVerification;
   const documento = readTrimmedText(event);
 
   if (!isValidDocumentoFormat(documento)) {
@@ -94,6 +97,9 @@ export function handleRegistrationWait(session: Session, event: InboundEvent): H
 
   if (replyId === RegistrationButtonId.CANCEL) return askToLeave(session, "local");
 
+  const webVerification = beginVerificacionWebIfRequired(session, event.channel);
+  if (webVerification) return webVerification;
+
   const isRetry = replyId === RegistrationButtonId.RETRY;
 
   if (!isRetry) {
@@ -120,6 +126,8 @@ function failOtpAttempt(session: Session): HandlerResult {
 }
 
 export function handleAwaitingOtp(session: Session, event: InboundEvent): HandlerResult {
+  const webVerification = beginVerificacionWebIfRequired(session, event.channel);
+  if (webVerification) return webVerification;
   const code = readTrimmedText(event);
 
   if (!isValidOtpFormat(code)) {
@@ -164,7 +172,7 @@ export function handleVerifyPending(session: Session, event: QueryResultEvent): 
   return failOtpAttempt(session);
 }
 
-function continueVerifiedFlow(session: Session): HandlerResult {
+export function continueVerifiedFlow(session: Session): HandlerResult {
   const next = cloneSession(session);
   if (next.slots[SlotKey.POST_LOGIN_FLOW] === PostLoginFlow.REFERENCIAS) {
     delete next.slots[SlotKey.CITA_RESUME_STATE];

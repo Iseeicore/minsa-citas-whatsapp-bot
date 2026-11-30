@@ -48,7 +48,7 @@ describe("processValue: cambios de identificador de Meta", () => {
   it("aplica los cambios de BSUID del valor del webhook antes de los mensajes", async () => {
     const value = { user_id_update: [{ user_id: { previous: "PE.1", current: "PE.2" } }] } as unknown as Value;
 
-    await processValue(value);
+    await processValue(value, { now: Date.now });
 
     expect(state.processBsuidChanges).toHaveBeenCalledTimes(1);
     expect(state.processBsuidChanges).toHaveBeenCalledWith(value);
@@ -57,24 +57,27 @@ describe("processValue: cambios de identificador de Meta", () => {
   it("sin base de datos no intenta migrar nada", async () => {
     state.enabled = false;
 
-    await processValue({ user_id_update: [{ user_id: { previous: "PE.1", current: "PE.2" } }] } as unknown as Value);
+    await processValue({ user_id_update: [{ user_id: { previous: "PE.1", current: "PE.2" } }] } as unknown as Value, { now: Date.now });
 
     expect(state.processBsuidChanges).not.toHaveBeenCalled();
   });
 
   it("un mensaje de sistema no pasa por el perímetro ni se responde; el de texto sigue igual", async () => {
-    await processValue({
-      messages: [
-        {
-          id: "s1",
-          from_user_id: "PE.2",
-          timestamp: "1700000000",
-          type: "system",
-          system: { type: "user_changed_user_id", user_id: "PE.2" },
-        },
-        { id: "m1", from_user_id: "PE.2", timestamp: "1700000001", type: "text", text: { body: "hola" } },
-      ],
-    } as unknown as Value);
+    await processValue(
+      {
+        messages: [
+          {
+            id: "s1",
+            from_user_id: "PE.2",
+            timestamp: "1700000000",
+            type: "system",
+            system: { type: "user_changed_user_id", user_id: "PE.2" },
+          },
+          { id: "m1", from_user_id: "PE.2", timestamp: "1700000001", type: "text", text: { body: "hola" } },
+        ],
+      } as unknown as Value,
+      { now: Date.now },
+    );
 
     expect(state.screened).toEqual(["PE.2"]);
   });

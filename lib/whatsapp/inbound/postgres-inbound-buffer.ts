@@ -22,7 +22,7 @@ export function createPostgresInboundBuffer(): InboundBuffer {
                (array_agg(wa_message_id ORDER BY fecha_creacion DESC))[1] AS newest,
                min(fecha_creacion) AS oldest
         FROM chatbot.mensaje
-        WHERE usuario_id = ${usuarioId}::uuid AND direccion_mensaje_id = ${DireccionMensajeId.ENTRANTE} AND procesado_en IS NULL`;
+        WHERE usuario_id = ${usuarioId}::uuid AND direccion_mensaje_id = ${DireccionMensajeId.ENTRANTE} AND procesado_en IS NULL AND NOT entrada_durable`;
 
       return { count: row?.count ?? 0, newestWaMessageId: row?.newest ?? undefined, oldestArrivedAt: row?.oldest ?? undefined };
     },
@@ -34,7 +34,7 @@ export function createPostgresInboundBuffer(): InboundBuffer {
           UPDATE chatbot.mensaje SET procesado_en = now()
           WHERE id IN (
             SELECT id FROM chatbot.mensaje
-            WHERE usuario_id = ${usuarioId}::uuid AND direccion_mensaje_id = ${DireccionMensajeId.ENTRANTE} AND procesado_en IS NULL
+            WHERE usuario_id = ${usuarioId}::uuid AND direccion_mensaje_id = ${DireccionMensajeId.ENTRANTE} AND procesado_en IS NULL AND NOT entrada_durable
               AND (tipo_mensaje_id IN (${TipoMensajeId.TEXTO}, ${TipoMensajeId.IMAGEN}) OR wa_message_id = ${ownerWaMessageId})
             ORDER BY fecha_hora, fecha_creacion
             LIMIT ${limit}
@@ -59,7 +59,7 @@ export function createPostgresInboundBuffer(): InboundBuffer {
     async discard(waMessageId: string): Promise<void> {
       await prisma.$transaction([
         declararActor(ACTOR_SISTEMA_BOT),
-        prisma.mensaje.updateMany({ where: { waMessageId, procesadoEn: null }, data: { procesadoEn: new Date() } }),
+        prisma.mensaje.updateMany({ where: { waMessageId, procesadoEn: null, entradaDurable: false }, data: { procesadoEn: new Date() } }),
       ]);
     },
 
@@ -83,7 +83,12 @@ export function createPostgresInboundBuffer(): InboundBuffer {
       const [, vencidos] = await prisma.$transaction([
         declararActor(ACTOR_SISTEMA_BOT),
         prisma.mensaje.updateMany({
-          where: { direccionMensajeId: DireccionMensajeId.ENTRANTE, procesadoEn: null, fechaHora: { lt: olderThan } },
+          where: {
+            direccionMensajeId: DireccionMensajeId.ENTRANTE,
+            procesadoEn: null,
+            entradaDurable: false,
+            fechaHora: { lt: olderThan },
+          },
           data: { procesadoEn: new Date() },
         }),
       ]);

@@ -3,11 +3,11 @@ import { handle } from "@/lib/fsm/core/handlers";
 import { isQueryEffect } from "@/lib/fsm/core/handlers-shared";
 import {
   AUTHENTICATED_WAITING_STATES,
-  decodeJwtExp,
   detectSessionExpiry,
   SESSION_IDLE_TIMEOUT_MS,
   TOKEN_EXPIRY_MARGIN_MS,
 } from "@/lib/fsm/session/session-expiry-guard";
+import { decodeJwtExp } from "@/lib/utils/jwt-expiry";
 import type { HandlerResult, InboundEvent, QueryResultEvent, SendEffect, Session } from "@/lib/fsm/core/types";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { CounterKey } from "@/lib/enums/counter-key";

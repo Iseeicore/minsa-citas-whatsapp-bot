@@ -1,3 +1,4 @@
+import { isEnumMember } from "@/lib/utils/type-guards";
 import { describe, expect, it } from "vitest";
 import { isFiniteNumber, isNonEmptyString, isObject, isRecord, isString } from "@/lib/utils/type-guards";
 
@@ -84,5 +85,26 @@ describe("isRecord", () => {
     const value: unknown = { nombre: "Ana" };
 
     expect(isRecord(value) ? value.nombre : undefined).toBe("Ana");
+  });
+});
+
+describe("isEnumMember", () => {
+  enum StringConcept {
+    FIRST = "first",
+    SECOND = "second",
+  }
+  enum NumberConcept {
+    FIRST = 1,
+    SECOND = 2,
+  }
+  it.each([StringConcept.FIRST, StringConcept.SECOND])("reconoce el valor del enum de texto %s", (candidate) => {
+    expect(isEnumMember(StringConcept, candidate)).toBe(true);
+  });
+  it.each([undefined, null, {}, 0, "FIRST", "unknown"])("rechaza el valor ajeno al enum de texto %j", (candidate) => {
+    expect(isEnumMember(StringConcept, candidate)).toBe(false);
+  });
+  it("ignora los nombres inversos generados para enums numéricos", () => {
+    expect(isEnumMember(NumberConcept, NumberConcept.FIRST)).toBe(true);
+    expect(isEnumMember(NumberConcept, "FIRST")).toBe(false);
   });
 });

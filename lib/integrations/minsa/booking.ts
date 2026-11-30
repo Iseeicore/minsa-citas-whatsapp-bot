@@ -41,6 +41,7 @@ function logBookingFailure(params: BookAppointmentParams, httpStatus: number, bo
       fechaCita: params.fechaCita,
       horaCita: params.horaCita,
       referenciaId: params.referenciaId,
+      canal: params.canal,
     },
   });
 }
@@ -55,6 +56,7 @@ function postBooking(params: BookAppointmentParams, bearer: string): Promise<Res
       hora_cita: params.horaCita,
       numero_documento_paciente: params.numeroDocumentoPaciente,
       ...(params.referenciaId ? { referencia_id: params.referenciaId } : {}),
+      canal: params.canal,
     },
     bearer,
   );

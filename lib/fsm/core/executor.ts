@@ -10,11 +10,12 @@ import { bookAppointment } from "@/lib/integrations/minsa/booking";
 import { waitBeforeBookingRetry } from "@/lib/integrations/minsa/booking-retry";
 import { listEspecialidades, listEstablecimientos, listFechas, listHoras, searchUbigeo } from "@/lib/integrations/minsa/catalog";
 import { formatFechaForApi, formatHoraCita } from "@/lib/integrations/minsa/format";
+import { CANAL_CITA_MINSA_POR_CANAL } from "@/lib/constants/canal-cita-minsa";
 import { withoutTodayIfNoHorasLeft } from "@/lib/fsm/flows/cita/steps/fecha/today-availability";
 import { validateUser, verifyCode } from "@/lib/integrations/minsa/identity";
 import type { TipoDocumento } from "@/lib/enums/tipo-documento";
 import { listReferences } from "@/lib/integrations/minsa/references";
-import { traceTurn } from "@/lib/observability/tracer";
+import { traceTurn, type TurnTrace } from "@/lib/observability/tracer";
 import type { ExternalService } from "@/lib/observability/types";
 import { getSession, saveSession } from "@/lib/fsm/session/session-store";
 import { withTurnLock, type TurnLock } from "@/lib/fsm/session/turn-lock";
@@ -25,6 +26,7 @@ import type {
   HandleEvent,
   HandlerResult,
   InboundEvent,
+  InteractiveTracking,
   QueryEffect,
   QueryEffectKind,
   QueryResultEvent,
@@ -73,6 +75,7 @@ export type TurnResult = {
 };
 
 export type TurnHooks = {
+  onBeforeEffect?(): Promise<void>;
   onSend(effect: SendEffect): Promise<SendOutcome>;
   onWaitingForQuery(): Promise<void>;
   onAccepted?(): Promise<void>;
@@ -111,29 +114,19 @@ export async function runTurnUnlocked(from: string, event: InboundEvent, hooks?:
 
       const queries = result.effects.filter(isQueryEffect);
       const sends = result.effects.filter((effect): effect is SendEffect => !isQueryEffect(effect));
+      await persistTurnCheckpoint(from, result, { queries, sends, tracking }, hooks);
       sent.push(...sends);
-      if (hooks) {
-        for (const effect of sends) {
-          tracking = trackDelivery(trace, tracking, effect, await hooks.onSend(effect));
-        }
-      }
+      tracking = await deliverTurnEffects(sends, tracking, hooks, trace);
 
       if (queries.length === 0) {
-        const settled = consumeOnStateChange(startTracking, tracking, currentSession.state !== session.state);
-        currentSession = withInteractiveTracking(currentSession, settled);
-        await saveSession(from, currentSession);
-        trace.complete({ session: currentSession, sentCount: sent.length });
-        return { sent, session: currentSession };
+        return completeTurn(from, { session: currentSession, initialState: session.state, sent, startTracking, tracking }, hooks, trace);
       }
       if (queries.length > 1) {
         throw new MultipleQueryEffectsError(queries.length);
       }
 
       const [queryEffect] = queries;
-      if (hooks) await hooks.onWaitingForQuery();
-      const queryResult = await trace.external(serviceFor(queryEffect.kind), queryEffect.kind, () =>
-        resolveQuery(queryEffect, currentSession, from),
-      );
+      const queryResult = await executeTurnQuery(queryEffect, currentSession, from, { hooks, trace, channel: event.channel });
 
       const resultEvent: QueryResultEvent = {
         from,
@@ -147,6 +140,63 @@ export async function runTurnUnlocked(from: string, event: InboundEvent, hooks?:
 
     throw new MaxPassesExceededError(MAX_PASSES);
   });
+}
+
+function shouldPersistBeforeSend(result: HandlerResult, queries: QueryEffect[], sends: SendEffect[]): boolean {
+  return queries.length === 0 && result.persistBeforeSend === true && sends.length > 0;
+}
+
+async function persistTurnCheckpoint(
+  from: string,
+  result: HandlerResult,
+  delivery: { queries: QueryEffect[]; sends: SendEffect[]; tracking: InteractiveTracking },
+  hooks: TurnHooks | undefined,
+): Promise<void> {
+  if (!shouldPersistBeforeSend(result, delivery.queries, delivery.sends)) return;
+  await hooks?.onBeforeEffect?.();
+  await saveSession(from, withInteractiveTracking(result.session, delivery.tracking));
+}
+
+async function completeTurn(
+  from: string,
+  turn: TurnResult & { initialState: Session["state"]; startTracking: InteractiveTracking; tracking: InteractiveTracking },
+  hooks: TurnHooks | undefined,
+  trace: Pick<TurnTrace, "complete">,
+): Promise<TurnResult> {
+  const settled = consumeOnStateChange(turn.startTracking, turn.tracking, turn.session.state !== turn.initialState);
+  const session = withInteractiveTracking(turn.session, settled);
+  await hooks?.onBeforeEffect?.();
+  await saveSession(from, session);
+  trace.complete({ session, sentCount: turn.sent.length });
+  return { sent: turn.sent, session };
+}
+
+async function executeTurnQuery(
+  queryEffect: QueryEffect,
+  session: Session,
+  from: string,
+  execution: { hooks: TurnHooks | undefined; trace: TurnTrace; channel: InboundEvent["channel"] },
+): Promise<unknown> {
+  await execution.hooks?.onWaitingForQuery();
+  await execution.hooks?.onBeforeEffect?.();
+  return execution.trace.external(serviceFor(queryEffect.kind), queryEffect.kind, () =>
+    resolveQuery(queryEffect, session, from, execution.channel),
+  );
+}
+
+async function deliverTurnEffects(
+  sends: SendEffect[],
+  tracking: InteractiveTracking,
+  hooks: TurnHooks | undefined,
+  trace: Parameters<typeof trackDelivery>[0],
+): Promise<InteractiveTracking> {
+  if (!hooks) return tracking;
+  let deliveredTracking = tracking;
+  for (const effect of sends) {
+    await hooks.onBeforeEffect?.();
+    deliveredTracking = trackDelivery(trace, deliveredTracking, effect, await hooks.onSend(effect));
+  }
+  return deliveredTracking;
 }
 
 const ACEPTACION_QUERY_KINDS: ReadonlySet<QueryEffectKind> = new Set([
@@ -168,6 +218,9 @@ function serviceFor(kind: QueryEffect["kind"]): ExternalService {
     case QueryKind.BUSCAR_ESTABLECIMIENTO:
     case QueryKind.CONSULTAR_ACEPTACION_TERMINOS:
     case QueryKind.REGISTRAR_ACEPTACION_TERMINOS:
+    case QueryKind.ISSUE_VERIFICACION_WEB:
+    case QueryKind.CANCEL_VERIFICACION_WEB:
+    case QueryKind.CONFIRM_VERIFICACION_VINCULO:
       return "database";
     case QueryKind.ANALYZE_MAIN_MENU_INTENT:
     case QueryKind.RESOLVE_DISTRITO_AI:
@@ -190,7 +243,7 @@ function toConsultaIncidencia(effect: QueryEffect): ConsultaIncidencia {
   return { codigo, establecimientoId, esAnonimo: false, dni: requirePayloadText(effect.payload, ConsultaPayloadKey.DNI, effect.kind) };
 }
 
-async function resolveQuery(effect: QueryEffect, session: Session, from: string): Promise<unknown> {
+async function resolveQuery(effect: QueryEffect, session: Session, from: string, channel: InboundEvent["channel"]): Promise<unknown> {
   const bearer = () => requireSlotText(session.slots, SlotKey.CITA_BEARER, effect.kind);
   const required = (key: string) => requirePayloadText(effect.payload, key, effect.kind);
 
@@ -198,6 +251,13 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
   if (owner && !owner.isEnabled()) throw new DisabledServiceQueryError(effect.kind, owner.id);
 
   switch (effect.kind) {
+    case QueryKind.CONFIRM_VERIFICACION_VINCULO:
+    case QueryKind.ISSUE_VERIFICACION_WEB:
+    case QueryKind.CANCEL_VERIFICACION_WEB: {
+      const { getVerificacionWebQuery } = await import("@/lib/composition/verificacion-web-query");
+      return getVerificacionWebQuery().resolveVerificacionQuery(effect, session, from);
+    }
+
     case QueryKind.INCIDENCIA_REGISTER: {
       const [{ registrarIncidencia }, { crearAlmacenEvidencias }] = await Promise.all([
         import("@/lib/recepcion/servicio"),
@@ -329,6 +389,7 @@ async function resolveQuery(effect: QueryEffect, session: Session, from: string)
           horaCita: formatHoraCita(required("horaInicio")),
           numeroDocumentoPaciente: required("numeroDocumentoPaciente"),
           ...(effect.payload.referenciaId ? { referenciaId: String(effect.payload.referenciaId) } : {}),
+          canal: CANAL_CITA_MINSA_POR_CANAL[channel],
         },
         bearer(),
       );

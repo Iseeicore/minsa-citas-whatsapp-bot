@@ -36,7 +36,7 @@ describe.skipIf(!process.env.DATABASE_URL)("cupo diario de consultas contra la b
     await store.save({ identificador: anterior, canal: SessionChannel.WHATSAPP, resultado: ResultadoIntentoConsulta.NO_ENCONTRADA });
     await store.save({ identificador: anterior, canal: SessionChannel.WHATSAPP, resultado: ResultadoIntentoConsulta.REINTENTOS_AGOTADOS });
 
-    await processValue({ user_id_update: [{ user_id: { previous: anterior, current: nuevo } }] });
+    await processValue({ user_id_update: [{ user_id: { previous: anterior, current: nuevo } }] }, { now: Date.now });
 
     await expect(store.countDelDia(nuevo)).resolves.toBe(2);
     await expect(store.countDelDia(anterior)).resolves.toBe(0);

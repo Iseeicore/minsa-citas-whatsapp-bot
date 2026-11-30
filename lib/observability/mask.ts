@@ -10,9 +10,15 @@ import {
   SENSITIVE_KEY,
   URL_WITH_QUERY_STRING,
 } from "@/lib/constants/regex/observability";
-import { isString } from "@/lib/utils/type-guards";
+import { isEnumMember, isString } from "@/lib/utils/type-guards";
 import { maskDocumento } from "@/lib/utils/mask-documento";
 import { DOCUMENTO_DIGITOS_VISIBLES } from "@/lib/constants/limits/identity";
+import { isVerificacionWebEnabled } from "@/lib/config/features";
+import { IDENTIDAD_PRIVATE_STATES } from "@/lib/constants/verificacion/privacidad";
+import { redactWrittenCodigo, redactVerificacionTokens } from "@/lib/utils/privacidad-verificacion";
+import { SessionState } from "@/lib/enums/session-state";
+import { isDiagnosticCauseDetails } from "@/lib/errors/diagnostic-cause-error";
+import type { DiagnosticCauseDetails } from "@/lib/types/diagnostico-error.types";
 
 const LENGTH_ONLY_KEYS = new Set<string>([
   SlotKey.CITA_OFFERED,
@@ -29,11 +35,20 @@ const MAX_ITEMS = 20;
 export const tail = (value: string): string => `...${value.slice(-DOCUMENTO_DIGITOS_VISIBLES)}`;
 
 export function redactString(value: string): string {
-  return value
+  const redactedText = value
     .replace(URL_WITH_QUERY_STRING, "$1?[redacted]")
     .replace(BEARER_CREDENTIAL, "Bearer [redacted]")
     .replace(JWT, "[jwt]")
     .replace(LONG_DIGIT_RUN, maskDocumento);
+  return redactVerificacionTokens(redactedText);
+}
+
+function sanitizeDiagnostic(diagnostic: DiagnosticCauseDetails, depth: number): Record<string, unknown> {
+  return {
+    sourceType: sanitizeValue("sourceType", diagnostic.sourceType, depth + 1),
+    sourceCode: diagnostic.sourceCode === undefined ? undefined : redactString(diagnostic.sourceCode),
+    sourceTrace: sanitizeValue("sourceTrace", diagnostic.sourceTrace, depth + 1),
+  };
 }
 
 export function sanitizeValue(key: string, value: unknown, depth = 0): unknown {
@@ -51,6 +66,7 @@ export function sanitizeValue(key: string, value: unknown, depth = 0): unknown {
   if (depth >= MAX_DEPTH) return "[truncated]";
 
   if (Array.isArray(value)) return value.slice(0, MAX_ITEMS).map((item) => sanitizeValue(key, item, depth + 1));
+  if (isDiagnosticCauseDetails(value)) return sanitizeDiagnostic(value, depth);
   if (typeof value === "object") {
     return Object.fromEntries(Object.entries(value as Record<string, unknown>).map(([k, v]) => [k, sanitizeValue(k, v, depth + 1)]));
   }
@@ -63,10 +79,17 @@ export function sanitizeSlots(slots: Record<string, unknown>): Record<string, un
 
 const PREVIEW_CHARS = 40;
 
+function requiresPrivatePreview(state: string): boolean {
+  if (!isVerificacionWebEnabled()) return false;
+  return (isEnumMember(SessionState, state) && IDENTIDAD_PRIVATE_STATES.has(state)) || state === SessionState.CITA_AWAITING_EXIT_CONFIRM;
+}
+
 export function previewInput(state: string, text: string | undefined): Record<string, unknown> {
   if (text === undefined) return {};
   if (NEVER_PREVIEW_STATE.test(state)) return { inputLength: text.length };
-  const flat = redactString(text.replace(ALL_WHITESPACE_RUNS, " ").trim());
+  if (requiresPrivatePreview(state)) return { inputLength: text.length };
+  const sanitizedText = redactString(text.replace(ALL_WHITESPACE_RUNS, " ").trim());
+  const flat = isVerificacionWebEnabled() ? redactWrittenCodigo(sanitizedText, state) : sanitizedText;
   return {
     inputLength: text.length,
     inputPreview: flat.length > PREVIEW_CHARS ? `${flat.slice(0, PREVIEW_CHARS)}…` : flat,

@@ -1,0 +1,4 @@
+export const WORKER_SECRET_MIN_LENGTH = 32;
+export const WORKER_SECRET_MAX_LENGTH = 256;
+export const WORKER_JOB_TIMEOUT_MS = 50_000;
+export const WORKER_MAX_BODY_BYTES = 128;

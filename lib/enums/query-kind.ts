@@ -20,4 +20,7 @@ export enum QueryKind {
   CONSULTA_REINTENTOS_AGOTADOS = "consulta_reintentos_agotados",
   CONSULTAR_ACEPTACION_TERMINOS = "consultar_aceptacion_terminos",
   REGISTRAR_ACEPTACION_TERMINOS = "registrar_aceptacion_terminos",
+  ISSUE_VERIFICACION_WEB = "issue_verificacion_web",
+  CANCEL_VERIFICACION_WEB = "cancel_verificacion_web",
+  CONFIRM_VERIFICACION_VINCULO = "confirm_verificacion_vinculo",
 }

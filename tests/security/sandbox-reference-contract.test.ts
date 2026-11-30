@@ -280,6 +280,7 @@ describe("referencias: contrato HTTP real a traves del chat, la FSM y los adapta
       hora_cita: "0900",
       numero_documento_paciente: DOCUMENTO,
       referencia_id: selected.id_referencia,
+      canal: "BT",
     });
     expect(requestsFor(MinsaEndpoint.CITAS)).toHaveLength(1);
   });
@@ -351,6 +352,7 @@ describe("referencias: contrato HTTP real a traves del chat, la FSM y los adapta
         hora_cita: "1400",
         numero_documento_paciente: DOCUMENTO,
         referencia_id: selected.id_referencia,
+        canal: "BT",
       });
       expect(requestsFor(MinsaEndpoint.REFERENCIAS)).toHaveLength(1);
       expect(requestsFor(MinsaEndpoint.CITAS)).toHaveLength(1);
@@ -398,6 +400,7 @@ describe("referencias: contrato HTTP real a traves del chat, la FSM y los adapta
       hora_cita: "1000",
       numero_documento_paciente: DOCUMENTO,
       referencia_id: REFERENCE_ROWS[0].id_referencia,
+      canal: "BT",
     });
   });
 

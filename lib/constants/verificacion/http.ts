@@ -1,0 +1,10 @@
+export const PORTAL_ORIGIN_HEADER = "Origin";
+export const PORTAL_COOKIE_HEADER = "Cookie";
+export const PORTAL_RETRY_HEADER = "Retry-After";
+export const VERIFICACION_AUTHORIZATION_HEADER = "Authorization";
+export const VERIFICACION_CONTENT_TYPE_HEADER = "Content-Type";
+export const HTTP_JSON_CONTENT_TYPE = "application/json";
+export const VERIFICACION_AUTHORIZATION_PREFIX = "Bearer ";
+export const VERIFICACION_WRITE_METHOD = "POST";
+export const VERIFICACION_CONTENT_TYPE_PARAMETER_SEPARATOR = ";";
+export const VERIFICACION_API_CSP = "default-src 'none'; frame-ancestors 'none'; base-uri 'none'";

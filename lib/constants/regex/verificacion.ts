@@ -1,0 +1,15 @@
+export const VERIFICACION_VINCULO_PREFIX = "Continuar verificación MINSA-";
+
+const VERIFICACION_TOKEN_PATTERN_PART = "[A-Za-z0-9_-]{43}";
+export const VERIFICACION_TOKEN_PATTERN = new RegExp(`^${VERIFICACION_TOKEN_PATTERN_PART}$`, "u");
+export const VERIFICACION_CANONICAL_TOKEN_PATTERN = /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/;
+export const PORTAL_WHATSAPP_PHONE_PATTERN = /^[1-9]\d{7,14}$/;
+export const PORTAL_SENSITIVE_ACCESS_PATH_PATTERN = /^\/(?:\?|verificacion(?:[/?]|$))/;
+export const VERIFICACION_VINCULO_MESSAGE_PATTERN = new RegExp(`^${VERIFICACION_VINCULO_PREFIX}(${VERIFICACION_TOKEN_PATTERN_PART})$`, "u");
+export const VERIFICACION_BASE64URL_PATTERN = /^[A-Za-z0-9_-]+$/;
+export const VERIFICACION_RETURN_TEXT_PATTERN = new RegExp(`${VERIFICACION_VINCULO_PREFIX}${VERIFICACION_TOKEN_PATTERN_PART}`, "giu");
+export const VERIFICACION_TOKEN_TEXT_PATTERN = new RegExp(`(^|[^A-Za-z0-9_-])(${VERIFICACION_TOKEN_PATTERN_PART})(?![A-Za-z0-9_-])`, "gu");
+export const VERIFICACION_IDENTIDAD_DIGITS_PATTERN = /\b[0-9]{4,12}\b/gu;
+
+export const WORKER_SECRET_PATTERN = /^[\x21-\x7e]+$/;
+export const PERSISTENCIA_CODE_PATTERN = /^(?:P\d{4}|[0-9A-Z]{5})$/;

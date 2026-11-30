@@ -74,7 +74,7 @@ function referenciaChoiceOf(event: InboundEvent): string | undefined {
 export function handleReferenciaChoice(session: Session, event: InboundEvent): HandlerResult {
   const choice = referenciaChoiceOf(event);
 
-  if (choice === ReferenciaChoiceButtonId.CONSULTAR_REFERENCIA) return beginReferencias(session.slots);
+  if (choice === ReferenciaChoiceButtonId.CONSULTAR_REFERENCIA) return beginReferencias(session.slots, channelOf(session, event));
 
   if (choice === ReferenciaChoiceButtonId.AGENDAR_CITA) {
     return handleAwaitingFlowStart(
