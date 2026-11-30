@@ -45,10 +45,13 @@ describe.skipIf(!process.env.DATABASE_URL)("inbound webhook against a real Postg
     const waId = `smoke-${randomUUID()}`;
     const wamid = `wamid.${randomUUID()}`;
 
-    await processValue({
-      contacts: [{ user_id: waId, wa_id: "51999000111", profile: { name: "Ana" } }],
-      messages: [textMessage(waId, wamid, "Hola")],
-    });
+    await processValue(
+      {
+        contacts: [{ user_id: waId, wa_id: "51999000111", profile: { name: "Ana" } }],
+        messages: [textMessage(waId, wamid, "Hola")],
+      },
+      { now: Date.now },
+    );
 
     const usuario = await prisma.usuario.findUniqueOrThrow({ where: { waId } });
     expect(usuario).toMatchObject({
@@ -71,7 +74,7 @@ describe.skipIf(!process.env.DATABASE_URL)("inbound webhook against a real Postg
       expect.objectContaining({ id: wamid }),
       usuario.id,
       expect.objectContaining({ mark: expect.any(Function) }),
-      undefined,
+      { mediaIds: undefined, custody: undefined },
     );
   });
 
@@ -80,8 +83,8 @@ describe.skipIf(!process.env.DATABASE_URL)("inbound webhook against a real Postg
     const wamid = `wamid.${randomUUID()}`;
     answers.answerMessage.mockClear();
 
-    await processValue({ messages: [textMessage(waId, wamid, "Hola")] });
-    await processValue({ messages: [textMessage(waId, wamid, "Hola")] });
+    await processValue({ messages: [textMessage(waId, wamid, "Hola")] }, { now: Date.now });
+    await processValue({ messages: [textMessage(waId, wamid, "Hola")] }, { now: Date.now });
 
     expect(await prisma.mensaje.count({ where: { waMessageId: wamid } })).toBe(1);
     expect(answers.answerMessage).toHaveBeenCalledTimes(1);
@@ -91,9 +94,9 @@ describe.skipIf(!process.env.DATABASE_URL)("inbound webhook against a real Postg
   it("a delivery status updates the message and is signed by Meta", async () => {
     const waId = `smoke-${randomUUID()}`;
     const wamid = `wamid.${randomUUID()}`;
-    await processValue({ messages: [textMessage(waId, wamid, "Hola")] });
+    await processValue({ messages: [textMessage(waId, wamid, "Hola")] }, { now: Date.now });
 
-    await processValue({ statuses: [{ id: wamid, status: "delivered" }] });
+    await processValue({ statuses: [{ id: wamid, status: "delivered" }] }, { now: Date.now });
 
     const mensaje = await prisma.mensaje.findUniqueOrThrow({ where: { waMessageId: wamid } });
     expect(mensaje).toMatchObject({
@@ -106,9 +109,12 @@ describe.skipIf(!process.env.DATABASE_URL)("inbound webhook against a real Postg
 
   it("a second message from the same citizen keeps one user and refreshes the last-message time", async () => {
     const waId = `smoke-${randomUUID()}`;
-    await processValue({ messages: [textMessage(waId, `wamid.${randomUUID()}`, "uno")] });
+    await processValue({ messages: [textMessage(waId, `wamid.${randomUUID()}`, "uno")] }, { now: Date.now });
     const later = nowSeconds() + 100;
-    await processValue({ messages: [{ ...textMessage(waId, `wamid.${randomUUID()}`, "dos"), timestamp: String(later) }] });
+    await processValue(
+      { messages: [{ ...textMessage(waId, `wamid.${randomUUID()}`, "dos"), timestamp: String(later) }] },
+      { now: Date.now },
+    );
 
     expect(await prisma.usuario.count({ where: { waId } })).toBe(1);
     const usuario = await prisma.usuario.findUniqueOrThrow({ where: { waId } });
@@ -122,10 +128,10 @@ describe.skipIf(!process.env.DATABASE_URL)("inbound webhook against a real Postg
     await saveSession(waId, { state: SessionState.INCIDENCIA_AWAITING_FOTO, slots: {}, counters: {} });
     const album = [1, 2, 3].map((index) => imageMessage(waId, `wamid.${randomUUID()}`, `media-${index}`));
 
-    await processValue({ messages: album });
+    await processValue({ messages: album }, { now: Date.now });
 
     expect(answers.answerMessage).toHaveBeenCalledTimes(1);
-    expect(answers.answerMessage.mock.calls[0][3]).toEqual(["media-1", "media-2", "media-3"]);
+    expect(answers.answerMessage.mock.calls[0][3]).toEqual({ mediaIds: ["media-1", "media-2", "media-3"], custody: undefined });
     expect(await prisma.mensaje.count({ where: { waMessageId: { in: album.map((message) => message.id) }, procesadoEn: null } })).toBe(0);
   });
 });

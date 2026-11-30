@@ -1,0 +1,6 @@
+export enum EstadoEntradaDurable {
+  PENDIENTE = "PENDIENTE",
+  PROCESANDO = "PROCESANDO",
+  COMPLETADA = "COMPLETADA",
+  FALLIDA = "FALLIDA",
+}

@@ -9,6 +9,7 @@ import type { InternalEventType } from "@/lib/enums/internal-event-type";
 import type { MediaFailure } from "@/lib/enums/media-failure";
 import type { InboundMediaKind } from "@/lib/enums/inbound-media-kind";
 import type { SendOutcomeKind } from "@/lib/enums/send-outcome-kind";
+import type { PropositoVerificacion } from "@/lib/enums/verificacion/catalogos/proposito-verificacion";
 
 export type SlotValue = string | number | boolean | null;
 
@@ -17,6 +18,10 @@ export type SlotTypes = {
   [SlotKey.CITA_HORA_RESERVA]: string;
   [SlotKey.CITA_ESPECIALIDAD_ID]: string;
   [SlotKey.CITA_BEARER]: string;
+  [SlotKey.CITA_VERIFICACION_SOLICITUD_ID]: string;
+  [SlotKey.CITA_VERIFICACION_OPERACION_ID]: string;
+  [SlotKey.CITA_VERIFICACION_PROPOSITO]: PropositoVerificacion;
+  [SlotKey.CITA_VERIFICACION_GENERACION]: number;
   [SlotKey.CITA_DISTRITO]: string;
   [SlotKey.CITA_COD_EESS]: string;
   [SlotKey.INITIAL_MESSAGE_TEXT]: string;
@@ -220,7 +225,10 @@ export type QueryEffectKind =
   | "consulta_cupo_diario"
   | "consulta_reintentos_agotados"
   | "consultar_aceptacion_terminos"
-  | "registrar_aceptacion_terminos";
+  | "registrar_aceptacion_terminos"
+  | "issue_verificacion_web"
+  | "cancel_verificacion_web"
+  | "confirm_verificacion_vinculo";
 
 export type QueryEffect = {
   kind: QueryEffectKind;
@@ -234,6 +242,7 @@ export type HandlerResult = {
   effects: (SendEffect | QueryEffect)[];
   outcome: HandlerOutcome;
   notes?: TurnNote[];
+  persistBeforeSend?: true;
 };
 
 export type UnhandledTurn = undefined;

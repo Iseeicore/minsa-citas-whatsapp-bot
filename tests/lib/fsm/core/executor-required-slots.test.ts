@@ -122,6 +122,19 @@ describe("a booking retry waits before calling MINSA again", () => {
   });
 });
 
+describe("a booking tells MINSA the channel the turn came from", () => {
+  it.each([
+    [SessionChannel.WHATSAPP, "WA"],
+    [SessionChannel.WEB, "BT"],
+  ])("a %s turn books with canal %s", async (channel, canal) => {
+    const [, booking] = CASES.find(([kind]) => kind === QueryKind.BOOK_APPOINTMENT) ?? [];
+
+    await runTurnUnlocked(FROM, { ...event, channel }, undefined, startWith(QueryKind.BOOK_APPOINTMENT, { ...booking }, BEARER));
+
+    expect(minsa.bookAppointment).toHaveBeenCalledWith(expect.objectContaining({ canal }), "token");
+  });
+});
+
 const CONSULTA = { codigo: "MINSA-2026-000001", establecimientoId: 7, anonima: false, dni: "12345678" };
 
 describe("the executor refuses to guess the channel of a query", () => {

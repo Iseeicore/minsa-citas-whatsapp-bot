@@ -254,6 +254,7 @@ describe("WhatsApp: referencia hasta la reserva mediante webhook firmado y servi
       hora_cita: "0900",
       numero_documento_paciente: WHATSAPP_REFERENCE_DOCUMENT,
       referencia_id: selected.id_referencia,
+      canal: "WA",
     });
     const delivered = upstream.messages.length;
     await deliver(lastPayload);

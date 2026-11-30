@@ -13,6 +13,7 @@ import { SessionState } from "@/lib/enums/session-state";
 import { SessionChannel } from "@/lib/enums/session-channel";
 import { SlotKey } from "@/lib/enums/slot-key";
 import { PostLoginFlow } from "@/lib/enums/post-login-flow";
+import { PropositoVerificacion } from "@/lib/enums/verificacion/catalogos/proposito-verificacion";
 import type { Session } from "@/lib/fsm/core/types";
 
 afterEach(() => {
@@ -89,6 +90,16 @@ describe("the services", () => {
 });
 
 describe("the ServiceCatalog", () => {
+  it("leaves the shared verification wait to enforce its purpose without blocking cancellation", () => {
+    vi.stubEnv("REFERENCIAS_ENABLED", "false");
+    expect(
+      serviceCatalog.disabledOwnerOf({
+        state: SessionState.CITA_AWAITING_WEB_VERIFICATION,
+        slots: { [SlotKey.CITA_VERIFICACION_PROPOSITO]: PropositoVerificacion.REFERENCIAS },
+        counters: {},
+      }),
+    ).toBeUndefined();
+  });
   it.each(CHANNELS)("lists the four rows in the %s channel, in the usual order, when the incidencias are on", (channel) => {
     vi.stubEnv("INCIDENCIAS_ENABLED", "true");
 

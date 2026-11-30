@@ -10,11 +10,14 @@ import { SEARCHING_FECHAS_TEXT, SEARCHING_HORARIOS_TEXT } from "@/lib/constants/
 import { SEARCHING_ESTABLECIMIENTOS_TEXT } from "@/lib/constants/textos/cita-catalogo";
 import { slotText } from "@/lib/fsm/core/slot-readers";
 import { askOtherReference } from "@/lib/fsm/flows/referencia/other-reference";
+import { beginVerificacionWebIfRequired } from "@/lib/fsm/routing/verificacion-web";
 
 export function beginReverification(session: Session, resumeState: string, prompt: string = REVERIFICATION_PROMPT_TEXT): HandlerResult {
   const next = cloneSession(session);
   next.slots[SlotKey.CITA_RESUME_STATE] = resumeState;
   delete next.slots[SlotKey.CITA_BEARER];
+  const verification = beginVerificacionWebIfRequired(next, next.channel);
+  if (verification) return verification;
   next.state = SessionState.CITA_AWAITING_DNI;
   return buildResult(next, [sendText(prompt)]);
 }

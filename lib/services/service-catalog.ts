@@ -9,6 +9,9 @@ import { SERVICIO_POR_FLUJO_ACEPTACION } from "@/lib/constants/documentos-acepta
 import type { FlujoAceptacion } from "@/lib/enums/consentimiento/flujo-aceptacion";
 import type { ListRow, QueryEffectKind, Session, SessionChannel } from "@/lib/fsm/core/types";
 import type { MenuChoice } from "@/lib/enums/menu-choice";
+import { VERIFICACION_SERVICE_BY_PURPOSE } from "@/lib/constants/services";
+import { SessionState } from "@/lib/enums/session-state";
+import { PropositoVerificacion } from "@/lib/enums/verificacion/catalogos/proposito-verificacion";
 
 function menuIndex(typed: string): number | undefined {
   const number = typed.trim();
@@ -43,7 +46,12 @@ export class ServiceCatalog {
   }
 
   disabledOwnerOf(session: Session): BotService | undefined {
+    if (session.state === SessionState.CITA_AWAITING_WEB_VERIFICATION) return undefined;
     return this.services.find((service) => !service.isEnabled() && service.ownsSession(session));
+  }
+
+  forVerificationPurpose(purpose: PropositoVerificacion): BotService {
+    return this.byId(VERIFICACION_SERVICE_BY_PURPOSE[purpose]);
   }
 
   forQuery(kind: QueryEffectKind): BotService | undefined {

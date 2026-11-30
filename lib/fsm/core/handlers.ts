@@ -11,6 +11,7 @@ import { InboundEventType } from "@/lib/enums/inbound-event-type";
 import { handleFirstContact } from "@/lib/fsm/routing/first-contact";
 import { disabledServiceReply } from "@/lib/fsm/routing/flow-entry";
 import { serviceCatalog } from "@/lib/services/service-catalog";
+import { rejectUnexpectedVerificacionBinding } from "@/lib/fsm/routing/verificacion-web";
 import { SessionStatePrefix } from "@/lib/enums/session-state-prefix";
 import { emergencyCut, isEmergencyTurn } from "@/lib/fsm/flows/emergency/emergency";
 import type { HandleEvent, HandlerResult, InboundEvent, QueryResultEvent, Session } from "@/lib/fsm/core/types";
@@ -36,15 +37,23 @@ export function handle(session: Session, event: HandleEvent, now: number = Date.
     return emergencyCut(session.state);
   }
   const current: Session = { ...session, channel: event.channel };
-  const owner = serviceCatalog.disabledOwnerOf(current);
-  if (owner && !TERMINAL_STATES.has(current.state)) return disabledServiceReply(owner, channelOf(current, event));
-  const closed = handleOtherReferenceClose(current, event) ?? handleConsultaReferenciasClose(current, event);
+  const rejected = rejectUnexpectedVerificacionBinding(current, event);
+  if (rejected) return rejected;
+  const closed = handleClosedOrUnavailableService(current, event);
   if (closed) return closed;
 
-  const result: HandlerResult | undefined = handleTurn(current, event, now);
-  if (!result?.session) throw new MissingHandlerResultError(current.state);
+  return finalizeHandledTurn(handleTurn(current, event, now), current.state);
+}
 
+function finalizeHandledTurn(result: HandlerResult | undefined, state: string): HandlerResult {
+  if (!result?.session) throw new MissingHandlerResultError(state);
   return withConsultaReferenciasActions(withReferenceChangeAction(result));
+}
+
+function handleClosedOrUnavailableService(session: Session, event: HandleEvent): HandlerResult | undefined {
+  const owner = serviceCatalog.disabledOwnerOf(session);
+  if (owner && !TERMINAL_STATES.has(session.state)) return disabledServiceReply(owner, channelOf(session, event));
+  return handleOtherReferenceClose(session, event) ?? handleConsultaReferenciasClose(session, event);
 }
 
 function handleTurn(session: Session, event: HandleEvent, now: number): HandlerResult {

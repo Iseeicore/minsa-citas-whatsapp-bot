@@ -31,18 +31,21 @@ describe.skipIf(!process.env.DATABASE_URL)("inbox API against a real PostgreSQL"
     vi.stubEnv("SANDBOX_PAGE_ENABLED", "true");
     vi.stubEnv("META_PHONE_NUMBER_ID", "123");
     vi.stubEnv("META_ACCESS_TOKEN", "token");
-    await processValue({
-      contacts: [{ user_id: waId, profile: { name: "Ana" } }],
-      messages: [
-        {
-          id: `wamid.${randomUUID()}`,
-          from_user_id: waId,
-          timestamp: String(Math.floor(Date.now() / 1000)),
-          type: "text",
-          text: { body: "Hola" },
-        },
-      ],
-    });
+    await processValue(
+      {
+        contacts: [{ user_id: waId, profile: { name: "Ana" } }],
+        messages: [
+          {
+            id: `wamid.${randomUUID()}`,
+            from_user_id: waId,
+            timestamp: String(Math.floor(Date.now() / 1000)),
+            type: "text",
+            text: { body: "Hola" },
+          },
+        ],
+      },
+      { now: Date.now },
+    );
     usuarioId = (await prisma.usuario.findUniqueOrThrow({ where: { waId } })).id;
   });
 

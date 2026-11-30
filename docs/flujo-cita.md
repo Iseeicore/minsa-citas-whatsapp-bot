@@ -2,55 +2,53 @@
 
 Mapa de cada paso del flujo de cita: qué envía el bot (lista, botones o texto), qué texto libre entiende, qué pasa con varias coincidencias y cada rama de error. Sirve para QA, para el diseño de conversaciones y para ubicar un bug. Refleja el código de `lib/fsm/` en la rama de trabajo local.
 
+## Identificación por portal desde WhatsApp
+
+Con `WEB_VERIFICATION_ENABLED=false`, WhatsApp conserva los pasos de documento y OTP descritos en este árbol. El chat web conserva su formulario de identidad independientemente de esa bandera.
+
+Con `WEB_VERIFICATION_ENABLED=true`, la identificación inicial, la reverificación y la renovación de sesión de WhatsApp emiten un enlace y esperan en `CITA_AWAITING_WEB_VERIFICATION`. El ciudadano completa documento y código en MinsaResponde y confirma desde el chat de origen mediante el enlace de retorno. Solo entonces se asocia el documento y se continúa hacia referencias, el paso pendiente o distrito. No se piden documento ni código en WhatsApp durante esa espera.
+
+Reenviar reemplaza el enlace conservando la operación; cancelar o escribir `salir` cierra directamente esa espera. Si la bandera se apaga mientras espera, se informa indisponibilidad y se ofrece cancelar. Los casos de vencimiento, confirmación desde otro chat y recuperación ante fallos están en [verificacion-web.md](verificacion-web.md).
+
 ## Leyenda
 
 | Símbolo | Qué envía el bot |
 |---|---|
-| 📋 **LISTA** | Lista de WhatsApp con hasta 10 filas: título ≤24 y descripción ≤72. La cita nueva conserva páginas de 10; el listado de referencias usa 6 opciones y su disponibilidad 7, más los controles de página/cambio de la misma lista. |
+| 📋 **LISTA** | Lista de WhatsApp con hasta 10 filas: título ≤24 y descripción ≤72. La cita nueva conserva páginas de 10; referencias reales y su disponibilidad usan 7 opciones más los controles de página/cambio de la misma lista. |
 | 🔘 **BOTONES** | Botones de respuesta rápida (1 a 3) |
 | 🔗 **CTA** | Mensaje con un botón que abre una URL |
 | 💬 **TEXTO** | Mensaje de texto simple |
 | 🤖 **IA** | El paso puede consultar a la IA (ver [Dónde interviene la IA](#dónde-interviene-la-ia)) |
 | ⛔ | Estado terminal: el siguiente mensaje vuelve al primer contacto |
 
-## WhatsApp sin flujos
-
-Con `WHATSAPP_FLOWS_ENABLED` apagada (por defecto), WhatsApp no entra a este árbol: todo mensaje, incluso a mitad de una conversación anterior, recibe la bienvenida sin botones, con el enlace al portal y «Si tienes alguna duda, llámanos al `CONTACT_PHONE_NUMBER`.», y la sesión vuelve al inicio. Una emergencia recibe el aviso del 106. El árbol de abajo aplica al Chat-bot, y a WhatsApp solo con `WHATSAPP_FLOWS_ENABLED=true`.
-
 ## Árbol del flujo correcto
 
 ```
 Primer mensaje
-├─ saludo o vacío ─────────────► 🔘 bienvenida [Continuar mi cita] / [Cita con referencia] ─► main_menu
-│                                 (el enlace al portal va en el texto; sin REFERENCIAS_ENABLED, solo [Continuar mi cita])
-├─ "1" / "cita" ───────────────► [términos] 💬 pide documento
-├─ "referencia" / "cita con referencia"
-│                               ► 💬 pide iniciar sesión (Cita con referencia: flujo-referencias.md)
-│                                 con REFERENCIAS_ENABLED apagada: 💬 aviso + 📋 menú
+├─ saludo o vacío ─────────────► 🔗 bienvenida ─► main_menu
+├─ "1" / "cita" ───────────────► 💬 pide documento
+├─ "referencia" / "quiero consultar mi referencia"
+│                               ► 💬 pide iniciar sesión (servicio propio: flujo-referencias.md)
 ├─ pide cita con especialidad o distrito ("cita de pediatría en SJL")
-│                               ► [términos] 💬 pide documento (guarda las pistas)
+│                               ► 💬 pide documento (guarda las pistas)
 ├─ urgencia ───────────────────► ⛔ corte de emergencia (106 / 116)
 ├─ menciona la referencia sin pedirla ("¿Ya aceptaron mi referencia?", OOS-03)
-│                               ► 🔘 [Cita con referencia] (pide iniciar sesión) / [Agendar cita] ([términos] y pide documento)
-│                                 con REFERENCIAS_ENABLED apagada: 💬 aviso + 📋 menú
+│                               ► 🔘 [Consultar referencia] (pide iniciar sesión) / [Agendar cita] (pide documento)
 ├─ fuera de alcance ───────────► 💬 mensaje del canal oficial
-└─ otro texto ─────────────────► 📋 menú (Agendar una cita médica / Cita con referencia e incidencias, cada una con su bandera)
+└─ otro texto ─────────────────► 📋 menú (Agendar cita / Consultar Referencias / incidencias con la bandera)
 
 main_menu 📋 ── texto libre sin coincidencia ──► 🤖 intención
-                                                ├─ cita ─────────► [términos] pide documento
-                                                ├─ referencia ───► Cita con referencia (pide iniciar sesión; solo con REFERENCIAS_ENABLED)
+                                                ├─ cita ─────────► pide documento
+                                                ├─ referencia ───► Consultar Referencias (pide iniciar sesión)
                                                 ├─ fuera_de_alcance ─► 💬 texto fijo + 📋 menú
                                                 └─ no claro / IA caída ─► 📋 menú
 
 Documento 💬  (8 dígitos: DNI "01" · 9 dígitos: carnet de extranjería "03")
 └─ válido ─► MINSA valida  (envía numero_documento, tipo_documento y conversation_id)
    ├─ registrado ─► 💬 "Te enviamos un código…" ─► OTP
-   │                └─ correcto ─► pide el distrito (la cita médica ya no consulta referencias)
-   ├─ no registrado ─► 💬 "No encontramos tu documento en MINSADIGITAL. Si aún no tienes cuenta, regístrate en la plataforma; el registro puede tardar unos minutos en reflejarse."
-   │                   + 🔗 MINSADIGITAL + 🔘 [Ya me registré]  (máx. 3 intentos ⛔)
-   ├─ sin seguro (403 con code USUARIO_SIN_SEGURO) ─► 💬 "No es posible continuar con tu solicitud porque no cuentas con un seguro SIS activo." + despedida ⛔
-   └─ el MINSA falló ─► 💬 "Ocurrió un inconveniente temporal al procesar tu solicitud. Por favor, intenta escribir nuevamente en unos instantes."
-                        vuelve a pedir el documento; no cuenta como intento ni ofrece registrarse
+   │                └─ correcto ─► consulta referencias (web y WhatsApp) ─► modalidad o nueva cita
+   └─ no registrado ─► 💬 "No encontramos tu documento en MINSADIGITAL. Si aún no tienes cuenta, regístrate en la plataforma; el registro puede tardar unos minutos en reflejarse."
+                       + 🔗 MINSADIGITAL + 🔘 [Ya me registré]  (máx. 3 intentos ⛔)
 
 Distrito 💬 🤖
 ├─ búsqueda local (sin IA) ─┐
@@ -74,73 +72,42 @@ Hora 📋              (1 horario ─► 🔘 "Solo hay un horario… ¿Lo confi
    └─ hora escrita ("8 y 45") ─────► 🔘 "¿Confirmas el horario…?" ─► reserva
 
 Reserva 💬 "Agendando tu cita…"
-├─ éxito ─► 💬 constancia + 🔗 "Ver mi cita" + 💬 despedida ⛔
-├─ servicio caído (HTTP 5xx) ─► 💬 "En este momento el servicio tiene problemas…" ⛔ (sin volver a los horarios)
-└─ error 4xx o cupo tomado ─► 💬 aviso + horarios de la misma fecha (hasta 3 veces)
+└─ éxito ─► 💬 constancia + 🔗 "Ver mi cita" + 💬 despedida ⛔
 ```
 
-Un error 5xx de MINSA al reservar significa que el servicio no está respondiendo, así que reintentar no sirve: el bot cierra con el aviso y no vuelve a mostrar los horarios. Un 4xx o un cupo tomado sí reintenta, porque otra hora puede funcionar. Un duplicado se reconoce por el mensaje de MINSA aunque llegue como 500.
+### Elección de cita nueva o con referencia en ambos canales
 
-`[términos]`: con `TERMINOS_ENABLED=true`, la cita muestra primero los términos y condiciones y la protección de datos personales (ver [Términos y condiciones antes de la cita](#términos-y-condiciones-antes-de-la-cita)). Apagada, sigue directo al documento.
-
-### Términos y condiciones antes de la cita
-
-Con `TERMINOS_ENABLED=true`, toda entrada a «Agendar una cita médica» muestra primero un solo consentimiento con dos documentos: los términos y condiciones y la protección de datos personales; «Cita con referencia» no los pide. La puerta está en dos funciones que usan todas las entradas: `startCitaIdentity` (antes del documento) y `continueCitaAfterVerification` (con la identidad ya verificada), en `lib/fsm/flows/cita/steps/terminos/` y `lib/fsm/flows/cita/steps/identity/continuation.ts`.
+En WhatsApp y en el Chat-bot web, después del OTP se consultan las referencias antes de usar las pistas de distrito o especialidad del mensaje inicial. Las referencias reales comparten este recorrido en ambos canales; las demos conservan sus pasos anteriores:
 
 ```text
-fila Agendar / "1" / "cita" / pedido con especialidad o distrito / IA cita / cita con insulto
-  → [términos] → pide documento (con el mismo texto de entrada y las pistas guardadas)
-«Cita sin referencia» / «Sí» a la oferta de cita / cita duplicada con referencia
-  → [términos] → pide el distrito con la identidad ya verificada
-[términos] busca si el chat ya aceptó la versión vigente de cada documento en la cita (cita_terminos_lookup_pending)
-  ├─ aceptó los dos ─► sigue donde iba la entrada, sin mostrar los documentos
-  └─ falta uno, no aceptó o la búsqueda falló ─► muestra los dos documentos (cita_awaiting_terminos)
-[términos] estado cita_awaiting_terminos
-  ├─ Acepto ambos ─► guarda una fila por documento (cita_terminos_register_pending) ─► sigue donde iba la entrada
-  ├─ No acepto ─► 💬 «Lo sentimos. Muchas gracias por usar nuestros servicios.» + despedida ⛔ cita_terminos_declined
-  └─ otro texto ─► aviso de respuesta no reconocida + los términos otra vez
-```
-
-| Canal | Qué ve la persona |
-|---|---|
-| Chat-bot | Una ventana «Términos y protección de datos personales» con el logo y el contenido de los dos documentos con desplazamiento, las casillas «Acepto los términos y condiciones» y «Autorizo el tratamiento de mis datos personales» (deshabilitadas hasta desplazar el contenido hasta el final), **Continuar** (deshabilitado hasta marcar las dos) y **No acepto**. Escape la cierra sin responder; el botón «Revisar términos y datos personales» del mensaje la abre otra vez |
-| whatsapp-bot | Sin ventana ni botones, y sin el aviso de cuenta de Minsa Digital: 💬 «Te invitamos a conocer los términos y condiciones de nuestro servicio en este link `TERMINOS_URL`» y, en el mismo mensaje, «Ingrese su número de documento.» (o el texto de entrada del pedido). No guarda aceptación. Sin `TERMINOS_URL`, solo el pedido de documento |
-
-- La aceptación guarda dos filas en `chatbot.aceptacion_terminos`, una por documento (`TERMINOS` con `TERMINOS_VERSION` y `DATOS_PERSONALES` con `DATOS_PERSONALES_VERSION`), con el chat, el canal, el servicio `CITA` y la fecha, en una sola consulta; deja el dato de sesión `terminosAceptados`. Si el guardado falla, queda `terminos.persist_failed` en el log y la cita sigue. Sin base de datos, la aceptación queda en la memoria del proceso.
-- Se pregunta una sola vez por versión: antes de mostrar los documentos se busca, para el mismo chat (número de WhatsApp o conversación del Chat-bot) y el servicio `CITA`, una aceptación de cada documento en su versión vigente. Si están las dos, no se muestran. Al publicar una versión nueva de cualquiera de los dos se vuelve a preguntar por ambos. Si la búsqueda falla, se muestran los documentos y queda `terminos.lookup_failed` en el log. Cuando WhatsApp cambia el identificador de la persona, sus aceptaciones pasan al identificador nuevo.
-- Después de que el MINSA verifica el código, el DNI se guarda en `chatbot.usuario.dni` del chat (el carné de extranjería no). Si el guardado falla, queda `usuario.dni_persist_failed` en el log y la cita sigue.
-- Se entiende escrito: «acepto», «acepto ambos», «sí, acepto», «aceptar» / «no acepto», «no aceptar» (`TERMINOS_ANSWERS`). Una frase de salida («quiero salir») pide confirmación y, si la persona se queda, repite los términos; un insulto recibe el recordatorio de respeto y los términos.
-- El contenido sale de `TERMINOS_CONTENIDO` (`lib/constants/textos/terminos.ts`) y de `DATOS_PERSONALES_CONTENIDO` (`lib/constants/textos/datos-personales.ts`), en apartados con título opcional y bloques de párrafo, subtítulo o lista (`DocumentoBloqueTipo`). Los términos siguen vacíos; los datos personales traen la política de privacidad de MINSA DIGITAL. La página `/terminos` muestra el logo y cada documento con contenido en su sección con ancla (`#terminos` y `#datos-personales`); la ventana del Chat-bot muestra los apartados de los documentos con contenido, cada uno bajo el título que trae el propio texto legal. Los dos usan `LegalDocument`.
-- «No acepto» cierra la cita como antes, con un mensaje que dice que hacen falta las dos aceptaciones.
-
-### Cita con referencia
-
-«Agendar una cita médica» ya no consulta referencias: después del OTP pide el distrito. Para agendar con una referencia, la persona elige **Cita con referencia** en el menú (o escribe «referencia»): documento → el mismo OTP → listado de las referencias que permiten agendar → fechas → horario → resumen → reserva con la referencia elegida. El listado ofrece también **Cita sin referencia** (sigue la cita médica con la identidad ya verificada) y **Salir**. El detalle está en [flujo-referencias.md](flujo-referencias.md).
-
-```text
-Cita con referencia → documento → OTP → listado → elegir referencia → fechas → horario → resumen → confirmar reserva
-                                                  └──────── Cambiar referencia ──────► listado
+OTP → consultar referencias → Nueva cita / Cita con referencia
+Cita con referencia → elegir referencia → fechas → horario → resumen → confirmar reserva
+                                         └──────── Cambiar referencia ──────► listado
 Sin fechas con cupos → ¿Deseas seleccionar otra referencia? → Sí: listado / No: despedida y cierre
 ```
 
-1. Elegir una referencia válida inicia directamente la búsqueda de fechas, sin la pregunta «¿Es esta tu referencia?». Se usan los códigos IPRESS y UPS exactos de esa referencia, sin sustituirlos por nombres ni por los de otra referencia del mismo hospital. Se retiran las pistas iniciales incompatibles. En ambos canales sólo se ofrecen fechas y horarios con `cantidadCupos > 0`. Elegir un horario, tanto con un toque como con texto, muestra el resumen; sólo su confirmación final permite enviar la reserva con `referencia_id`.
-2. **Cambiar referencia**, también escribiendo ese texto, vuelve al listado desde fechas, horarios, desambiguación de hora, elección de otra fecha y resumen final. Elimina destino, especialidad, fecha, horarios, selección y contadores de la reserva anterior; conserva identidad y referencias. La siguiente selección consulta los códigos de la nueva referencia. La lista, su paginación y esta acción comparten una única interacción; elegir una fecha u hora sigue siendo posible sin que otro mensaje de botones desactive la lista.
+1. Con resultado interno `found` y referencias, el estado `referencia_awaiting_appointment_mode` ofrece **Nueva cita** y **Cita con referencia**. MINSA devuelve un arreglo raíz, sin exigir `status_reference`; el adaptador determina ese resultado interno. No se agregan restricciones por estado de la referencia: se conservan las devueltas por MINSA, conforme a la decisión del responsable.
+2. **Nueva cita** limpia la selección y los datos de referencia y continúa el flujo normal con la identidad verificada. Conserva las pistas del pedido inicial cuando todavía corresponden.
+3. **Cita con referencia** muestra tarjetas web con la especialidad o atención primero, el número y estado separados y los datos completos de destino, origen y fecha de referencia. Los nombres largos ocupan varias líneas. Si MINSA no envía la descripción de la especialidad, se indica «Especialidad no informada», conservando su código para la disponibilidad. Los metadatos públicos de presentación no incluyen documento, token ni códigos de integración.
+4. Elegir una referencia válida inicia directamente la búsqueda de fechas, sin la pregunta «¿Es esta tu referencia?». Se usan los códigos IPRESS y UPS exactos de esa referencia, sin sustituirlos por nombres ni por los de otra referencia del mismo hospital. Se retiran las pistas iniciales incompatibles. En ambos canales sólo se ofrecen fechas y horarios con `cantidadCupos > 0`. Elegir un horario, tanto con un toque como con texto, muestra el resumen; sólo su confirmación final permite enviar la reserva con `referencia_id`.
+5. Con respuesta `empty`, se informa que no hay referencias registradas y continúa la nueva cita sin repetir documento u OTP.
+6. Un error, una respuesta no reconocida o `found` sin referencias válidas activa `referencia_awaiting_lookup_retry`. Se ofrece **Reintentar consulta** o **Nueva cita**. Un fallo técnico no se presenta como ausencia de referencias.
+7. **Cambiar referencia**, también escribiendo ese texto, vuelve al listado desde fechas, horarios, desambiguación de hora, elección de otra fecha y resumen final. Elimina destino, especialidad, fecha, horarios, selección y contadores de la reserva anterior; conserva identidad y referencias. La siguiente selección consulta los códigos de la nueva referencia. La lista, su paginación y esta acción comparten una única interacción; elegir una fecha u hora sigue siendo posible sin que otro mensaje de botones desactive la lista.
 
-Una referencia incompleta no cambia silenciosamente a otra cita ni permite inventar su destino. El bot informa el problema y vuelve al listado (o lo vuelve a consultar si ya no está en la sesión). Si MINSA informa una cita activa para la especialidad de la referencia, el bot lo dice y sigue con una cita sin referencia (con los términos primero si la bandera está encendida), sin reutilizar el destino de la referencia. Si no quedan fechas con cupos, entra en `referencia_awaiting_other_reference` y pregunta «No encontramos cupos disponibles para esta referencia. ¿Deseas seleccionar otra referencia?», con **Sí** y **No, salir**. **Sí** limpia la selección anterior y recupera sus referencias, conservando la identidad; **No** utiliza la despedida de referencias ya existente y termina en `referencia_closed`, sin credenciales, datos de cita ni contadores. El ejecutor conserva únicamente el control interno de la interacción consumida para rechazar botones antiguos. Antes de responder no muestra el listado ni consulta otra disponibilidad. Una respuesta desconocida repite la pregunta. Si no hay horarios disponibles para una fecha, permite buscar otra fecha o cambiar de referencia. Un error técnico al consultar fechas u horarios muestra el aviso de error y recupera el listado; no se presenta como falta de disponibilidad. Estas recuperaciones corresponden a referencias reales en ambos canales.
+Una referencia incompleta no cambia silenciosamente a otra cita ni permite inventar su destino. El bot informa el problema y vuelve a la elección. Un duplicado de reserva con referencia también vuelve a la elección sin ofrecer otra especialidad ligada al identificador anterior. Si no quedan fechas con cupos, entra en `referencia_awaiting_other_reference` y pregunta «No encontramos cupos disponibles para esta referencia. ¿Deseas seleccionar otra referencia?», con **Sí** y **No, salir**. **Sí** limpia la selección anterior y recupera sus referencias, conservando la identidad; **No** utiliza la despedida de referencias ya existente y termina en `referencia_closed`, sin credenciales, datos de cita ni contadores. El ejecutor conserva únicamente el control interno de la interacción consumida para rechazar botones antiguos. Antes de responder no muestra el listado ni consulta otra disponibilidad. Una respuesta desconocida repite la pregunta. Si no hay horarios disponibles para una fecha, permite buscar otra fecha o cambiar de referencia. Un error técnico al consultar fechas u horarios muestra el aviso de error y recupera el listado; no se presenta como falta de disponibilidad. Estas recuperaciones corresponden a referencias reales en ambos canales.
 
-WhatsApp muestra especialidad primero, con título de hasta 24 caracteres y descripción de destino, número, fecha y estado de hasta 72. El listado de referencias se pagina en grupos de 6 con **Cita sin referencia** y **Salir** como filas; fechas y horarios, en grupos de 7. Los controles de página y **Cambiar referencia** son filas de la misma lista Graph. Hasta 7 opciones y 3 controles respetan el máximo de 10 filas y conservan una sola interacción vigente. La confirmación final tiene como máximo 3 botones. El respaldo de texto ante HTTP 400 de Graph conserva la navegación y el cambio sin numerarlos como opciones reservables; admite escribir sus títulos.
+WhatsApp muestra especialidad primero, con título de hasta 24 caracteres y descripción de destino, número, fecha y estado de hasta 72. Referencias y disponibilidad se paginan en grupos de 7 opciones; los controles de página y **Cambiar referencia** son filas de la misma lista Graph. Hasta 7 opciones y 3 controles respetan el máximo de 10 filas y conservan una sola interacción vigente. La confirmación final tiene como máximo 3 botones. El respaldo de texto ante HTTP 400 de Graph conserva la navegación y el cambio sin numerarlos como opciones reservables; admite escribir sus títulos.
 
-La sesión se comprueba también en el listado y en la oferta de cita. Al verificar de nuevo se vuelve a consultar cuando corresponde, mientras una reserva ya encaminada a fechas u horarios recupera ese paso. Si el mensaje que encontró la sesión vencida era **Cambiar referencia**, se conserva esa intención: primero se verifica otro OTP y después se actualiza el listado, sin consultar con el token vencido. Los botones de mensajes anteriores siguen sujetos al control de interacción vigente.
+La sesión se comprueba también en los estados nuevos de elección y reintento. Al verificar de nuevo se vuelve a consultar cuando corresponde, mientras una reserva ya encaminada a fechas u horarios recupera ese paso. Si el mensaje que encontró la sesión vencida era **Cambiar referencia**, se conserva esa intención: primero se verifica otro OTP y después se actualiza el listado, sin consultar con el token vencido. Los botones de mensajes anteriores siguen sujetos al control de interacción vigente.
 
-La referencia aporta destino y especialidad; la API de reserva sigue necesitando una fecha de cita y una hora. Si sólo existe una fecha disponible, el comportamiento actual la informa y continúa al horario.
+El servicio separado [Consultar Referencias](flujo-referencias.md) mantiene su entrada. La referencia aporta destino y especialidad; la API de reserva sigue necesitando una fecha de cita y una hora. Si sólo existe una fecha disponible, el comportamiento actual la informa y continúa al horario.
 
 ## Paso a paso: qué envía y qué texto libre entiende
 
 | Paso | El bot envía | Texto libre que entiende | Varias coincidencias | IA |
 |---|---|---|---|---|
-| Términos y datos personales (con `TERMINOS_ENABLED=true`) | Chat-bot: ventana con dos casillas, **Continuar** y **No acepto**. whatsapp-bot: 💬 el enlace a `TERMINOS_URL` dentro del pedido de documento, sin botones | «acepto», «acepto ambos», «sí, acepto» / «no acepto» | — | no |
-| Bienvenida | 🔘 "Continuar mi cita" (agendar cita) y "Cita con referencia" (solo con `REFERENCIAS_ENABLED`); el enlace al portal va en el texto | saludo, "1"/"2", "cita", pedido con especialidad o distrito | — | no |
-| Menú principal | 📋 filas de los servicios (Agendar una cita médica; Cita con referencia; incidencias con la bandera) | número de fila, "cita", "referencia", "reclamo", "incidencia", frases de cita | — | 🤖 intención |
+| Bienvenida | 🔗 CTA "Continuar mi cita" | saludo, "1"/"2", "cita", pedido con especialidad o distrito | — | no |
+| Menú principal | 📋 filas de los servicios (cita; referencia; incidencias con la bandera) | número de fila, "cita", "referencia", "reclamo", "incidencia", frases de cita | — | 🤖 intención |
 | Documento | 💬 | 8 dígitos (DNI) o 9 dígitos (carnet de extranjería); el largo decide el tipo | — | no |
 | Registro pendiente | 🔗 + 🔘 [Ya me registré] | nada (solo el botón) | — | no |
 | OTP | 💬 | 4 a 8 dígitos | — | no |
@@ -181,7 +148,6 @@ Todos los pasos con 📋 siguen el mismo orden (`lib/fsm/flows/cita/selection.ts
 | Documento | no son 8 ni 9 dígitos | *"Documento inválido. Debe tener 8 dígitos (DNI) o 9 dígitos (carnet de extranjería). Intenta de nuevo."* (sin límite) | Documento |
 | OTP | formato inválido (letras, símbolos, mensaje muy corto o largo, o un toque de botón) | *"Código incorrecto. Te quedan {2\|1} intento(s)."* (cuenta como intento y no consulta a MINSA) | OTP; al 3.º ⛔ *"Superaste el número de intentos permitidos…"* |
 | OTP | código incorrecto | *"Código incorrecto. Te quedan {2\|1} intento(s)."* | OTP; al 3.º ⛔ *"Superaste el número de intentos permitidos…"* |
-| OTP | MINSA falla o responde sin una respuesta explícita | *"Ocurrió un inconveniente temporal al procesar tu solicitud…"* (no cuenta como intento) | OTP: la persona vuelve a escribir el código |
 | Distrito | texto sin sentido | *"No reconocimos ese distrito. Por favor escribe el nombre de tu distrito o comuna:"* | Distrito |
 | Distrito | la IA no lo encuentra | 1.ª vez: el mismo texto; 2.ª vez: modo manual | Distrito → modo manual |
 | Cualquier lista | no coincide con nada | *"Selecciona una opción de la lista."* + lista | la misma lista |
@@ -203,7 +169,7 @@ Todos los pasos con 📋 siguen el mismo orden (`lib/fsm/flows/cita/selection.ts
 | Otro establecimiento | "sí" / "no", "salir" | busca fechas en el propuesto / ⛔ despedida |
 
 ### Quiere salir
-En los pasos de términos y condiciones, documento, OTP, registro pendiente, distrito, modo manual y en todas las listas, una frase clara de abandono pide confirmación antes de cerrar:
+En los pasos de documento, OTP, registro pendiente, distrito, modo manual y en todas las listas, una frase clara de abandono pide confirmación antes de cerrar:
 
 - **Local, sin costo:** "quiero salir", "salir", "ya no quiero nada", "no quiero seguir", "me aburrí", "olvídalo", "déjalo", "cancela la cita", "me cansé"…
 - **Con la IA:** en distrito, pistas de especialidad o establecimiento y fecha, la IA también marca `quiere_salir` ("puff, muchos pasos").
@@ -212,7 +178,7 @@ En los pasos de términos y condiciones, documento, OTP, registro pendiente, dis
 | Respuesta | Resultado |
 |---|---|
 | (se detecta) | 🔘 *"Parece que prefieres no continuar con tu cita. Entiendo que pueda ser frustrante. ¿Deseas salir?"* [Sí, salir] [No, continuar] |
-| Sí | ⛔ *"Entendido. Si más adelante deseas retomar tu cita, escríbenos de nuevo. ¡Que tengas un buen día! 👋"* La sesión termina (`cita_abandoned`) y el siguiente mensaje es un primer contacto. |
+| Sí | ⛔ *"Entendido. Cuando quieras retomar tu cita, escríbenos. ¡Que tengas un buen día! 👋"* La sesión termina (`cita_abandoned`) y el siguiente mensaje es un primer contacto. |
 | No | vuelve al mismo paso y repite su pregunta (o la lista) |
 
 Si la sesión venció mientras el ciudadano estaba en esta pregunta, **primero** aparece la alerta de sesión expirada (ver abajo); al reverificar, vuelve al paso donde estaba antes de preguntarle si quería salir.
@@ -220,8 +186,6 @@ Si la sesión venció mientras el ciudadano estaba en esta pregunta, **primero**
 > **No hay comandos "menú" o "reiniciar" a mitad del flujo.** Para salir se usa la salida voluntaria, o se llega a un estado terminal.
 
 ### La IA se cayó o tardó más de 8 s
-
-También aplica si la respuesta no es un objeto JSON, si falta `GOOGLE_AI_MODEL` o `GOOGLE_AI_BASE_URL`, o si `AI_PROVIDER` nombra un proveedor no registrado. En todos los casos la tarea responde «no disponible» (nunca «no encontró nada») y se registra `ai.fallback` con el motivo.
 
 | Punto | Qué ve el ciudadano |
 |---|---|
@@ -253,19 +217,21 @@ También aplica si la respuesta no es un objeto JSON, si falta `GOOGLE_AI_MODEL`
 **Sin base de datos:** la sesión se borra de memoria tras 1 h sin actividad, y el siguiente mensaje cuenta como primer contacto.
 
 ### Cita en el mismo día
-- **Se permite:** la fecha de hoy puede aparecer en la lista, solo si todavía le queda un horario. Al recibir las fechas, el bot consulta una vez los horarios de hoy y quita el día si ninguno empieza después de la hora actual de Lima; si era la única fecha, se trata como una lista sin fechas. Si esa consulta falla, hoy se mantiene en la lista. Vale para ambos canales.
+- **Se permite:** la fecha de hoy puede aparecer en la lista.
 - **Horarios de hoy:** solo se ofrecen los que empiezan **después de la hora actual de Lima**, sin margen mínimo.
-- **Si ya no queda ninguno hoy** (por ejemplo, porque pasó la hora entre la lista de fechas y la elección): 🔘 *"No hay horarios disponibles para esa fecha. ¿Deseas cambiar de fecha?"*.
+- **Si ya no queda ninguno hoy:** 🔘 *"No hay horarios disponibles para esa fecha. ¿Deseas cambiar de fecha?"*.
 - **Mensaje propio:** el bot no tiene un texto para el "mismo día". Si el MINSA rechaza la reserva por una regla de mismo día, el ciudadano ve **el mensaje del MINSA tal cual** y el flujo termina ⛔.
+
+### Canal de la reserva
+
+La reserva informa a MINSA por qué canal se agendó: `canal` es `WA` en WhatsApp y `BT` en el chat web. El mismo servicio registra la cita normal y la cita de una referencia; solo `referencia_id` las distingue. Si el canal falta o no es válido, MINSA lo registra como `WA`.
 
 ### Error al registrar la cita
 
-La tabla describe el recorrido general. En una referencia real de ambos canales, un duplicado sigue con una cita sin referencia y un error técnico de consulta de fechas u horarios recupera el listado con un aviso. Nunca cambia automáticamente el establecimiento o la especialidad asociados a la referencia.
+La tabla describe el recorrido general. En una referencia real de ambos canales, un duplicado vuelve a la elección de modalidad y un error técnico de consulta de fechas u horarios recupera el listado con un aviso. Nunca cambia automáticamente el establecimiento o la especialidad asociados a la referencia.
 
 | Qué respondió el MINSA | Respuesta | Sigue en |
 |---|---|---|
-| Código `9000`: alcanzó el máximo de citas por semana | 💬 *"Alcanzaste el máximo de citas permitidas por semana. Podrás agendar una nueva cita la próxima semana."* y la despedida del Ministerio de Salud, en un solo mensaje | ⛔ (`cita_booking_rejected`, sesión limpia) |
-| «tiene una cita por atender» sin el código `9000` | 🔘 *"Ese día ya cuentas con una cita agendada. ¿Deseas seleccionar otra fecha o terminar?"* [Otra fecha] [Terminar]; si se repite en el mismo intento, ofrece otra especialidad | Fecha |
 | Ya tiene una cita activa (una por especialidad) | 🔘 *"Ya tienes una cita activa para {especialidad}. El MINSA permite una sola cita activa por especialidad. ¿Deseas intentar con otra especialidad?"* [Otra especialidad] [No, salir] | Especialidad (sin la ya reservada; si no queda ninguna, ¿otro distrito?) |
 | Error técnico (HTTP) | *"Tuvimos un problema técnico al intentar reservar tu cita. Vamos a intentarlo de nuevo — estos son los horarios disponibles de la misma fecha:"* | Hora (misma fecha) |
 | Horario tomado ("cupo", "agotado", "ocupado"…) | *"No pudimos reservar ese horario, puede que otra persona lo haya tomado justo antes. Te muestro los horarios disponibles de la misma fecha:"* | Hora (misma fecha) |
@@ -278,7 +244,6 @@ La tabla describe el recorrido general. En una referencia real de ambos canales,
 En referencias reales de ambos canales no se buscan otros establecimientos para el mismo identificador: se conserva el IPRESS/UPS de destino y se permite elegir otra referencia. Las reglas siguientes corresponden a la búsqueda general de una cita nueva.
 - **Sin especialidades o establecimientos:** 🔘 *"No encontramos … disponibles … ¿Deseas buscar en otro distrito cercano?"* con [Sí, otro distrito] [No, salir].
 - **Establecimientos paginados por el MINSA:** se piden de 5 en 5 (`page_size: 5`). Si hay más páginas, la lista termina con las filas «Ver más establecimientos» y «Ver anteriores», que vuelven a consultar la página siguiente o anterior. Un único resultado solo se elige solo cuando es el único de todas las páginas, y al descartar los de una página por falta de fechas el bot sigue con la siguiente antes de ofrecer otro distrito.
-- **Horarios paginados:** sin las horas que ya empezaron, se listan de 10 en 10 y el botón «Ver más horarios» o «Horarios anteriores» vuelve a consultar al MINSA y muestra la página siguiente o anterior. Toda página se lista para elegir, aunque tenga un solo horario; la confirmación de horario único queda para el día que tiene uno solo. Si al volver a consultar la página pedida ya no existe, se muestra la última. En el Chat-bot, la lista y los botones de la misma respuesta quedan activos a la vez.
 - **Cambio de ubicación a mitad de la lista:** en las listas de especialidad y de establecimiento, frases como «ya no quiero esta ubicación» u «otro distrito» (o la IA) preguntan [Sí, otro distrito] [No, salir]; el sí borra los datos ligados al distrito y pide el nuevo.
 - **Especialidad pedida no disponible:** si la especialidad dicha al inicio no está en la lista del MINSA, el bot avisa «La especialidad que mencionaste (X) no está disponible por ahora, pero puedes elegir entre estas:» y muestra las demás.
 - **Sin fechas en el establecimiento elegido** (sin fechas rechazadas antes): se descarta y se vuelven a pedir los establecimientos sin él.
@@ -294,7 +259,7 @@ En referencias reales de ambos canales no se buscan otros establecimientos para 
 | **Salida voluntaria** ("quiero salir", "me aburrí"…) | documento, OTP, registro, distrito, modo manual y listas | pide confirmación; Sí termina la sesión, No vuelve al paso |
 | **Insultos** (guardia léxica) | menú, listas y pasos de texto libre del distrito | aviso de respeto y **conserva el paso** (vuelve a mostrar la lista o la pregunta) |
 | **Fuera de alcance** | solo en el primer contacto y en el menú | mensaje del canal oficial correspondiente |
-| **Mensajes demasiado rápidos** | antes del flujo | más de 5 en 10 s: *"Está enviando mensajes muy rápido…"* (2 min); más de 20 en 60 s: se ignoran por 1 h. El paso se conserva. Las imágenes del paso de evidencia de la denuncia tienen su propio contador: más de 6 en 10 s se descartan sin aviso y sin silenciar el número; más de 20 en 60 s bloquean el número 1 h igual |
+| **Mensajes demasiado rápidos** | antes del flujo | más de 5 en 10 s: *"Está enviando mensajes muy rápido…"* (2 min); más de 20 en 60 s: se ignoran por 1 h. El paso se conserva |
 | **Falla inesperada** | cualquier turno | *"Ocurrió un inconveniente temporal…"* (uno cada 30 s); el paso no avanza |
 
 ## Dónde interviene la IA

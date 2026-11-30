@@ -21,6 +21,15 @@ ENV NEXT_TELEMETRY_DISABLED=1 \
     DATABASE_ENABLED=false
 RUN npm run build:no-db
 
+FROM node:22-alpine AS worker
+WORKDIR /app
+ENV NODE_ENV=production
+COPY --chown=node:node scripts/verificacion-worker.mjs ./scripts/verificacion-worker.mjs
+USER node
+HEALTHCHECK NONE
+ENTRYPOINT ["node", "scripts/verificacion-worker.mjs"]
+CMD []
+
 FROM node:22-alpine AS runtime
 RUN apk add --no-cache openssl
 WORKDIR /app

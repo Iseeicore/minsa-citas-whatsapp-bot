@@ -21,3 +21,10 @@ export function isObject(value: unknown): value is object {
 export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
+
+export function isEnumMember<TEnum extends Readonly<Record<string, string | number>>>(
+  enumConcept: TEnum,
+  candidateValue: unknown,
+): candidateValue is TEnum[keyof TEnum] {
+  return Object.entries(enumConcept).some(([memberKey, enumMember]) => Number.isNaN(Number(memberKey)) && enumMember === candidateValue);
+}

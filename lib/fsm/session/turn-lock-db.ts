@@ -5,6 +5,7 @@ import { TurnLockTimeoutError } from "@/lib/errors/turn-lock-timeout-error";
 import { TurnLockLayer } from "@/lib/enums/turn-lock-layer";
 import { LOCK_TIMEOUT_MESSAGE } from "@/lib/constants/regex/integrations";
 import { toText } from "@/lib/utils/text-values";
+import { TURN_LOCK_TRANSACTION_TIMEOUT_MS } from "@/lib/constants/limits/turn-lock";
 
 type Tx = { $executeRawUnsafe(query: string, ...values: unknown[]): Promise<number> };
 
@@ -62,7 +63,7 @@ function isLockTimeout(error: unknown): boolean {
 
 export function createPrismaAdvisoryLock(client: AdvisoryLockClient, options: AdvisoryLockOptions = {}): DbTurnLock {
   const lockTimeoutMs = Math.trunc(options.lockTimeoutMs ?? 10_000);
-  const transactionTimeoutMs = options.transactionTimeoutMs ?? 55_000;
+  const transactionTimeoutMs = options.transactionTimeoutMs ?? TURN_LOCK_TRANSACTION_TIMEOUT_MS;
   const connectionWaitMs = options.connectionWaitMs ?? 10_000;
   const slotWaitMs = options.slotWaitMs ?? 20_000;
   const slots = createSemaphore(options.maxConcurrent ?? 4);

@@ -10,6 +10,7 @@ export enum SessionState {
   CITA_AWAITING_DISTRITO_AI = "cita_awaiting_distrito_ai",
   CITA_AWAITING_DISTRITO_DISAMBIGUATION = "cita_awaiting_distrito_disambiguation",
   CITA_AWAITING_DNI = "cita_awaiting_dni",
+  CITA_AWAITING_WEB_VERIFICATION = "cita_awaiting_web_verification",
   CITA_AWAITING_DUPLICATE_CHOICE = "cita_awaiting_duplicate_choice",
   CITA_AWAITING_ESPECIALIDAD_SELECT = "cita_awaiting_especialidad_select",
   CITA_AWAITING_ESTABLECIMIENTO_CONFIRM = "cita_awaiting_establecimiento_confirm",

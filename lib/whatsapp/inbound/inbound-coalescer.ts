@@ -21,9 +21,16 @@ export type InboundCoalescerDeps = {
   reportFailure: (waId: string, error: unknown) => Promise<void>;
   sleep: (ms: number) => Promise<void>;
   now: () => number;
+  canGroupStoredText?: (text: string) => boolean;
 };
 
-export type InboundInput = { message: WhatsAppMessage; usuarioId: string; windowMs: number; marks?: LatencyMarks };
+export type InboundInput = {
+  message: WhatsAppMessage;
+  usuarioId: string;
+  windowMs: number;
+  marks?: LatencyMarks;
+  requiresOriginalMessage?: boolean;
+};
 
 type Run = { tipo: TipoMensajeId | undefined; rows: PendingInbound[] };
 
@@ -74,63 +81,75 @@ export function groupBatch(rows: PendingInbound[], own: WhatsAppMessage): Inboun
   });
 }
 
+async function answerGroup(deps: InboundCoalescerDeps, turn: InboundTurn, input: InboundInput): Promise<void> {
+  try {
+    await deps.answer(turn, input.usuarioId, input.marks);
+  } catch (error) {
+    await deps.reportFailure(input.message.from_user_id, error);
+  }
+}
+
+async function flush(deps: InboundCoalescerDeps, input: InboundInput): Promise<void> {
+  const { message, usuarioId, marks } = input;
+  let claimed = 0;
+  do {
+    claimed = 0;
+    await deps.runTurn(message.from_user_id, async () => {
+      marks?.mark("lock");
+      const rows = await deps.buffer.claim(usuarioId, INBOUND_MAX_BATCH, message.id);
+      claimed = rows.length;
+      const groupableRows = rows.filter((row) => deps.canGroupStoredText?.(row.contenido ?? "") !== false);
+      for (const turn of groupBatch(groupableRows, message)) await answerGroup(deps, turn, input);
+    });
+  } while (claimed === INBOUND_MAX_BATCH);
+}
+
+async function handleUngroupedInput(deps: InboundCoalescerDeps, input: InboundInput, nowMs: number): Promise<boolean> {
+  const { message } = input;
+  if (nowMs - fromUnixSeconds(message.timestamp).getTime() > INBOUND_MAX_AGE_MS) {
+    await deps.buffer.discard(message.id);
+    await deps.notifyStale(message.from_user_id);
+    return true;
+  }
+  if (input.requiresOriginalMessage) {
+    await deps.runTurn(message.from_user_id, async () => {
+      input.marks?.mark("lock");
+      await deps.buffer.discard(message.id);
+      await answerGroup(deps, { message }, input);
+    });
+    return true;
+  }
+  return false;
+}
+
+async function discardRepeatedInput(deps: InboundCoalescerDeps, input: InboundInput, nowMs: number): Promise<boolean> {
+  const { message, usuarioId, windowMs } = input;
+  const text = message.type === "text" ? message.text?.body : undefined;
+  if (windowMs !== 0 || !text) return false;
+  const since = new Date(nowMs - INBOUND_REPEAT_WINDOW_MS);
+  if (!(await deps.buffer.wasRepeated(usuarioId, message.id, text, since))) return false;
+  await deps.buffer.discard(message.id);
+  return true;
+}
+
+async function waitForGrouping(deps: InboundCoalescerDeps, input: InboundInput): Promise<boolean> {
+  if (input.windowMs <= 0) return true;
+  await deps.sleep(input.windowMs);
+  const summary = await deps.buffer.summarize(input.usuarioId);
+  if (summary.count === 0 || !summary.oldestArrivedAt) return false;
+  const waitedMs = deps.now() - summary.oldestArrivedAt.getTime();
+  return summary.newestWaMessageId === input.message.id || waitedMs >= INBOUND_MAX_WAIT_MS;
+}
+
+async function handleInboundInput(deps: InboundCoalescerDeps, input: InboundInput): Promise<void> {
+  const nowMs = deps.now();
+  if (await handleUngroupedInput(deps, input, nowMs)) return;
+  if (await discardRepeatedInput(deps, input, nowMs)) return;
+  if (!(await waitForGrouping(deps, input))) return;
+  input.marks?.mark("window");
+  await flush(deps, input);
+}
+
 export function createInboundCoalescer(deps: InboundCoalescerDeps) {
-  const { buffer } = deps;
-
-  async function answerGroup(turn: InboundTurn, input: InboundInput): Promise<void> {
-    try {
-      await deps.answer(turn, input.usuarioId, input.marks);
-    } catch (error) {
-      await deps.reportFailure(input.message.from_user_id, error);
-    }
-  }
-
-  async function flush(input: InboundInput): Promise<void> {
-    const { message, usuarioId, marks } = input;
-    let claimed = 0;
-
-    do {
-      claimed = 0;
-      await deps.runTurn(message.from_user_id, async () => {
-        marks?.mark("lock");
-        const rows = await buffer.claim(usuarioId, INBOUND_MAX_BATCH, message.id);
-        claimed = rows.length;
-        for (const turn of groupBatch(rows, message)) await answerGroup(turn, input);
-      });
-    } while (claimed === INBOUND_MAX_BATCH);
-  }
-
-  async function handle(input: InboundInput): Promise<void> {
-    const { message, usuarioId, windowMs } = input;
-    const nowMs = deps.now();
-
-    if (nowMs - fromUnixSeconds(message.timestamp).getTime() > INBOUND_MAX_AGE_MS) {
-      await buffer.discard(message.id);
-      await deps.notifyStale(message.from_user_id);
-      return;
-    }
-
-    const text = message.type === "text" ? message.text?.body : undefined;
-    if (windowMs === 0 && text) {
-      const since = new Date(nowMs - INBOUND_REPEAT_WINDOW_MS);
-      if (await buffer.wasRepeated(usuarioId, message.id, text, since)) {
-        await buffer.discard(message.id);
-        return;
-      }
-    }
-
-    if (windowMs > 0) {
-      await deps.sleep(windowMs);
-      const summary = await buffer.summarize(usuarioId);
-      if (summary.count === 0 || !summary.oldestArrivedAt) return;
-
-      const waitedMs = deps.now() - summary.oldestArrivedAt.getTime();
-      if (summary.newestWaMessageId !== message.id && waitedMs < INBOUND_MAX_WAIT_MS) return;
-    }
-    input.marks?.mark("window");
-
-    await flush(input);
-  }
-
-  return { handle };
+  return { handle: (input: InboundInput) => handleInboundInput(deps, input) };
 }

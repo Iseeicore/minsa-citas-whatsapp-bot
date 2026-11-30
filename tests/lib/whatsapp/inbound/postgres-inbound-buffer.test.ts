@@ -119,7 +119,7 @@ describe("createPostgresInboundBuffer", () => {
     await createPostgresInboundBuffer().discard("m1");
 
     expect(db.updateMany).toHaveBeenCalledWith({
-      where: { waMessageId: "m1", procesadoEn: null },
+      where: { waMessageId: "m1", procesadoEn: null, entradaDurable: false },
       data: { procesadoEn: expect.any(Date) },
     });
   });
@@ -136,5 +136,6 @@ describe("createPostgresInboundBuffer", () => {
     db.updateMany.mockResolvedValueOnce({ count: 3 });
 
     await expect(createPostgresInboundBuffer().expireStale(new Date())).resolves.toBe(3);
+    expect(db.updateMany).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ entradaDurable: false }) }));
   });
 });

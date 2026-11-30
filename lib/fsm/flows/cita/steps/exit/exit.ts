@@ -25,6 +25,9 @@ import {
 import { LEAVE_ANSWERS, STAY_ANSWERS } from "@/lib/constants/palabras-clave";
 import { ExitButtonId } from "@/lib/enums/botones/exit-button-id";
 import { slotText } from "@/lib/fsm/core/slot-readers";
+import { beginVerificacionWebIfRequired } from "@/lib/fsm/routing/verificacion-web";
+import { VERIFICACION_PORTAL_IDENTITY_STATES } from "@/lib/constants/verificacion/enlace";
+import { isEnumMember } from "@/lib/utils/type-guards";
 
 export { askToLeave };
 
@@ -71,10 +74,18 @@ export function offerExitIfRequested(session: Session, event: HandleEvent): Hand
   return undefined;
 }
 
+function resumeIdentidadVerification(session: Session, event: InboundEvent): HandlerResult | undefined {
+  if (!isEnumMember(SessionState, session.state) || !VERIFICACION_PORTAL_IDENTITY_STATES.has(session.state)) return undefined;
+  return beginVerificacionWebIfRequired(session, event.channel);
+}
+
 function resume(session: Session, event: InboundEvent): HandlerResult {
   const restored = cloneSession(session);
   restored.state = String(session.slots[SlotKey.CITA_EXIT_RESUME_STATE] ?? SessionState.CITA_AWAITING_DNI) as Session["state"];
   delete restored.slots[SlotKey.CITA_EXIT_RESUME_STATE];
+
+  const verification = resumeIdentidadVerification(restored, event);
+  if (verification) return verification;
 
   if (restored.state === SessionState.CITA_AWAITING_REAUTH) return buildResult(restored, [reauthPrompt()]);
   const prompt = TEXT_PROMPTS[restored.state];

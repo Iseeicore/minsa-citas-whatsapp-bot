@@ -16,7 +16,7 @@ import { parseCodigoSuelto, parseInicioIncidencia } from "@/lib/fsm/parsing/text
 import { quiereOmitirUbicacion } from "@/lib/fsm/parsing/text/omitir-ubicacion";
 import { namesMatch, normalizeText, toDisplayPlace } from "@/lib/fsm/parsing/text/text";
 import { detectCitaRequest, isGreeting } from "@/lib/fsm/routing/menu-shortcuts";
-import { decodeJwtExp } from "@/lib/fsm/session/session-expiry-guard";
+import { decodeJwtExp } from "@/lib/utils/jwt-expiry";
 import { dateFolder } from "@/lib/observability/file-sink";
 import { previewInput, redactString } from "@/lib/observability/mask";
 import { maskDocumento } from "@/lib/utils/mask-documento";

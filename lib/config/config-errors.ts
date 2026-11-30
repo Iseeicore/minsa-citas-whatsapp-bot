@@ -4,6 +4,9 @@ import { parseAllowedOrigins } from "@/lib/security/allowed-origins";
 import { ConfigErrorCode } from "@/lib/enums/config-error-code";
 import { isFlagEnabled } from "@/lib/utils/env-flags";
 import { findInvalidEvidenceImageMaxMb } from "@/lib/config/evidence";
+import { getWebVerificacionConfigCodes } from "@/lib/config/verificacion-web";
+import { getEntradaDurableConfigCodes } from "@/lib/config/entrada-durable";
+import { ENTRADA_DURABLE_MIN_RETENTION_SECONDS } from "@/lib/constants/limits/entrada-durable";
 import { EVIDENCE_IMAGE_MAX_MB_DEFAULT, EVIDENCE_IMAGE_MAX_MB_MIN, META_IMAGE_MAX_MB } from "@/lib/constants/limits/incidencia";
 import {
   findGoogleAiBaseUrl,
@@ -21,6 +24,18 @@ type Severity = "warn" | "error";
 type ConfigErrorEntry = { severity: Severity; severityWithRealMinsa?: Severity; message: string };
 
 export const CONFIG_ERRORS = {
+  [ConfigErrorCode.DURABLE_INBOX_ENABLED_INVALID]: {
+    severity: "error",
+    message: "DURABLE_INBOX_ENABLED admite true o false; una configuración inválida impide aceptar nuevas entradas durables.",
+  },
+  [ConfigErrorCode.DURABLE_INBOX_DATABASE_REQUIRED]: {
+    severity: "error",
+    message: "DURABLE_INBOX_ENABLED=true requiere DATABASE_ENABLED=true y DATABASE_URL configurada.",
+  },
+  [ConfigErrorCode.DURABLE_INBOX_KEY_INVALID]: {
+    severity: "error",
+    message: "La entrada durable requiere WEB_VERIFICATION_ENCRYPTION_KEY válida; no se aceptan mensajes hasta corregirla.",
+  },
   [ConfigErrorCode.AI_PROVIDER_UNKNOWN]: {
     severity: "error",
     message: "AI_PROVIDER no corresponde a ningún proveedor registrado; la IA queda desactivada y se usan los respaldos fijos.",
@@ -77,6 +92,60 @@ export const CONFIG_ERRORS = {
     severity: "error",
     message:
       "GOOGLE_AI_BASE_URL no está configurada con la IA real activa (SANDBOX_USE_REAL_AI=true): el bot no sabe a qué dirección consultar a Gemini y usa los respaldos fijos.",
+  },
+  [ConfigErrorCode.WEB_VERIFICATION_ENABLED_INVALID]: {
+    severity: "error",
+    message: "WEB_VERIFICATION_ENABLED admite true o false; un valor inválido mantiene desactivada la verificación web.",
+  },
+  [ConfigErrorCode.MINSA_RESPONDE_PUBLIC_URL_MISSING]: {
+    severity: "error",
+    message:
+      "MINSA_RESPONDE_PUBLIC_URL es obligatoria cuando WEB_VERIFICATION_ENABLED=true; debe indicar el origen propio de MinsaResponde.",
+  },
+  [ConfigErrorCode.MINSA_RESPONDE_PUBLIC_URL_INVALID]: {
+    severity: "error",
+    message:
+      "MINSA_RESPONDE_PUBLIC_URL debe ser un origen HTTPS sin credenciales, rutas, consulta ni fragmento. HTTP solo se admite en loopback de desarrollo o pruebas.",
+  },
+  [ConfigErrorCode.WEB_VERIFICATION_ENCRYPTION_KEY_MISSING]: {
+    severity: "error",
+    message:
+      "WEB_VERIFICATION_ENCRYPTION_KEY es obligatoria al activar la verificación web; la custodia de sus datos requiere una clave del servidor.",
+  },
+  [ConfigErrorCode.WEB_VERIFICATION_ENCRYPTION_KEY_INVALID]: {
+    severity: "error",
+    message: "WEB_VERIFICATION_ENCRYPTION_KEY debe representar exactamente 32 bytes en base64 canónico; su contenido no se registra.",
+  },
+  [ConfigErrorCode.WEB_VERIFICATION_DATABASE_REQUIRED]: {
+    severity: "error",
+    message:
+      "La verificación web requiere persistencia habilitada y DATABASE_URL configurada; no admite solicitudes guardadas únicamente en memoria.",
+  },
+  [ConfigErrorCode.WHATSAPP_PUBLIC_PHONE_NUMBER_MISSING]: {
+    severity: "error",
+    message: "WHATSAPP_PUBLIC_PHONE_NUMBER es obligatoria para volver al bot; META_PHONE_NUMBER_ID no es el número público.",
+  },
+  [ConfigErrorCode.WHATSAPP_PUBLIC_PHONE_NUMBER_INVALID]: {
+    severity: "error",
+    message: "WHATSAPP_PUBLIC_PHONE_NUMBER debe contener el número internacional del bot, sin signo más, espacios ni enlaces.",
+  },
+  [ConfigErrorCode.WEB_VERIFICATION_REAL_MINSA_REQUIRED]: {
+    severity: "error",
+    message:
+      "La verificación web de producción requiere SANDBOX_USE_REAL_MINSA=true; los datos simulados solo se permiten fuera de producción.",
+  },
+  [ConfigErrorCode.WEB_VERIFICATION_WORKER_SECRET_MISSING]: {
+    severity: "error",
+    message:
+      "WEB_VERIFICATION_WORKER_SECRET es obligatoria al activar la verificación en producción. El worker debe estar configurado y ejecutándose.",
+  },
+  [ConfigErrorCode.WEB_VERIFICATION_WORKER_CONFIG_INVALID]: {
+    severity: "error",
+    message: "La configuración del worker de verificación no es válida; revisa el secreto y el plazo de trabajo sin registrar sus valores.",
+  },
+  [ConfigErrorCode.WEB_VERIFICATION_RETENTION_INVALID]: {
+    severity: "error",
+    message: `WEB_VERIFICATION_RETENTION_SECONDS es obligatoria en producción y debe ser un entero de al menos ${ENTRADA_DURABLE_MIN_RETENTION_SECONDS} segundos dentro del rango temporal admitido. No se aplica un plazo alternativo.`,
   },
 } as const satisfies Record<ConfigErrorCode, ConfigErrorEntry>;
 
@@ -136,6 +205,8 @@ export function checkConfig(env: Env = process.env): ConfigIssue[] {
   if (evidenceImageMaxMb !== undefined) issues.push(issue(ConfigErrorCode.EVIDENCE_IMAGE_MAX_MB_INVALID, evidenceImageMaxMb));
 
   issues.push(...findMissingVariables(env));
+  const verificationCodes = new Set([...getWebVerificacionConfigCodes(env), ...getEntradaDurableConfigCodes(env)]);
+  issues.push(...[...verificationCodes].map((code) => issue(code, "")));
 
   return issues;
 }

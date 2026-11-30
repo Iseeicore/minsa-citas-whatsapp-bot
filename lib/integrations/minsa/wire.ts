@@ -44,11 +44,11 @@ function minsaDigitalBrowserHeaders(): Record<string, string> {
   return origin ? { Origin: origin, Referer: `${origin}/` } : {};
 }
 
-export function isRealMinsaEnabled(): boolean {
-  return isFlagEnabled(process.env.SANDBOX_USE_REAL_MINSA);
+export function isRealMinsaEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  return isFlagEnabled(env.SANDBOX_USE_REAL_MINSA);
 }
 
-export async function postSigned(path: string, body: Record<string, unknown>): Promise<Response> {
+export async function postSigned(path: string, body: Record<string, unknown>, signal?: AbortSignal): Promise<Response> {
   const host = findMinsaApiHost();
   if (host === undefined) return toBlockedResponse(path, ConfigErrorCode.MINSA_API_HOST_MISSING);
   const bodyJson = JSON.stringify(body);
@@ -63,6 +63,7 @@ export async function postSigned(path: string, body: Record<string, unknown>): P
       ...signature.headers,
     },
     body: bodyJson,
+    ...(signal ? { signal } : {}),
   });
 }
 

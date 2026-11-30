@@ -29,12 +29,13 @@ yarn-error.log*
 .env*
 !.env.example
 
+.vercel
+
 docker-compose.override.yml
 
 *.tsbuildinfo
 next-env.d.ts
 
 .atl/
-.claude/*
-!.claude/skills/
+.claude/
 .codegraph/
